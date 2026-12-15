@@ -42,7 +42,7 @@ export const SERVICE_CONCEPTS: Partial<Record<ServiceType, Concept>> = {
 };
 
 /** Requirement shared by every level with a Message Queue lesson */
-const NO_LOST_WRITES = requireMetric('Every acknowledged write reaches the Database', metric('lostWrites', '==', 0));
+const NO_LOST_WRITES = requireMetric('No acknowledged write is lost', metric('lostWrites', '==', 0));
 
 /**
  * All challenge definitions. Pure data, no logic.
@@ -361,7 +361,7 @@ export const CHALLENGE_DEFINITIONS: ChallengeDefinition[] = [
         ],
         palette: [CACHE, REST, LB, MQ, GW],
         limits: { [GW]: 1 },
-        requirements: [requireTopology('Every request enters through the Gateway', onlyInto(ORIGIN, GW))],
+        requirements: [requireTopology('All traffic enters via the Gateway', onlyInto(ORIGIN, GW))],
         sloP95Ms: 800,
         budget: 330,
     },
@@ -501,7 +501,7 @@ export const CHALLENGE_DEFINITIONS: ChallengeDefinition[] = [
         ],
         outages: [{ serviceIndex: 1, atMs: 19000, durationMs: 4000 }],
         palette: [CACHE, REST, LB, MQ, GW],
-        requirements: [requireTopology('Every request enters through a Gateway', onlyInto(ORIGIN, GW)), NO_LOST_WRITES],
+        requirements: [requireTopology('All traffic enters via a Gateway', onlyInto(ORIGIN, GW)), NO_LOST_WRITES],
         sloP95Ms: 1000,
         budget: 470,
     },

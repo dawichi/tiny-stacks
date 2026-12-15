@@ -13,14 +13,14 @@ Reference for fixed-position panels, toasts, and overlays. Check this map before
 │                  [CENTER]                               │
 │              right-6 top-1/2 -translate-y-1/2           │
 │              Inspector (service / connection panel)     │
-│              w-64 — all game screens                    │
+│              w-64 - all game screens                    │
 │                                                         │
 │  [LC] left-6 top-1/2        [BL] bottom-6 left-6        │
-│  Tutorial step panel         Palette — all game screens │
+│  Tutorial step panel         Palette - all game screens │
 │  (Tutorial only)             w-auto                      │
 │                                                         │
 │                             [BR-inner] bottom-4 right-4 │
-│                             Settings button — all       │
+│                             Settings button - all       │
 │                             screens, 36×36px, z-50       │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -29,7 +29,7 @@ Reference for fixed-position panels, toasts, and overlays. Check this map before
 
 | Element | Selector or owner | Position | z-index | Width | Screens |
 |---------|-------------------|----------|---------|-------|---------|
-| Palette | `app-service-palette` | `bottom-6 left-6` | 50 | auto | Tutorial, Sandbox, Challenges |
+| Palette | `app-service-palette` | `bottom-6 left-6` | 50 | w-56 (224px), two-column tiles | Tutorial, Sandbox, Challenges |
 | Inspector | `app-service-inspector` | `right-6 top-1/2 -translate-y-1/2` | 50 | w-64 (256px) | Tutorial, Sandbox, Challenges |
 | Sandbox live metrics | `sandbox-page.component.ts` | `top-28 left-6` | 40 | w-56 (224px) | Sandbox |
 | Settings button | `app-settings` via `app.ts` | `bottom-4 right-4` | 50 | 36px | All screens |
@@ -51,6 +51,15 @@ Reference for fixed-position panels, toasts, and overlays. Check this map before
 - Bottom-right is reserved for the Settings button.
 - Toasts use `bottom-6 right-72` to clear the inspector and stack upward.
 - Full-screen overlays use `inset-0` and at least `z-[100]`. Settings uses `z-[200]`.
+
+## Board clearance for challenge levels
+
+The challenge objectives panel and the palette both overlap the board's first columns. Every level places its Origin at column 0, row 6, so both panels must stay clear of that spot at a 1280×800 viewport:
+
+- The objectives panel must end above row 6 (about 380px from the top). It keeps each requirement and star rule to one line for this reason; the Launch Day panel, with two requirements, is the tallest at about 345px.
+- The palette must start below row 6 (about 490px from the top). A five-service palette starts at about 518px.
+
+Recheck both in a browser when adding a requirement, a palette service, or a pre-placed service in columns 0 to 2.
 
 ## z-index ladder
 

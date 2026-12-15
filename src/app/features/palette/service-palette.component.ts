@@ -35,17 +35,18 @@ interface PaletteItem {
       <!-- Palette panel -->
       @if (!collapsed()) {
         <div class="panel bg-white/70 backdrop-blur-md border border-white/40
-                    rounded-xl shadow-xl p-3 w-52">
+                    rounded-xl shadow-xl p-3 w-56">
           <h2 class="text-xs font-semibold text-slate-600 uppercase tracking-wider mb-2 px-1">
             Services
           </h2>
 
-          <div class="flex flex-col gap-1.5">
+          <div class="grid grid-cols-2 gap-1">
             @for (item of paletteItems(); track item.type) {
               <button
                 type="button"
-                class="service-item w-full text-left flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-colors duration-150 select-none
+                class="service-item w-full min-w-0 flex items-center gap-1.5 px-1.5 py-1.5 rounded-lg text-left transition-colors duration-150 select-none
                        focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                [attr.title]="getConfig(item.type).name + ' · ' + getConfig(item.type).gridWidth + '×' + getConfig(item.type).gridHeight + ' cells · $' + getConfig(item.type).costPerSecond + '/s'"
                 [class.cursor-grab]="item.remaining > 0"
                 [class.cursor-not-allowed]="item.remaining <= 0"
                 [class.opacity-40]="item.remaining <= 0"
@@ -60,36 +61,24 @@ interface PaletteItem {
                 (dragstart)="onDragStart($event, item.type, item.remaining)"
                 (dragend)="onDragEnd()"
               >
-                <!-- Icon -->
                 <div
-                  class="w-8 h-8 rounded-md flex items-center justify-center shrink-0"
+                  class="w-6 h-6 rounded-md flex items-center justify-center shrink-0"
                   [style.background-color]="getConfig(item.type).color"
                 >
-                  <lucide-icon
-                    [img]="getIcon(item.type)"
-                    [size]="16"
-                    class="text-white/90"
-                  />
+                  <lucide-icon [img]="getIcon(item.type)" [size]="13" class="text-white/90" aria-hidden="true" />
                 </div>
-
-                <!-- Name, size & remaining count -->
-                <div class="flex flex-col min-w-0 flex-1">
-                  <span class="text-sm font-medium text-slate-700 truncate">
+                <span class="flex min-w-0 flex-col">
+                  <span class="text-[11px] font-medium leading-tight text-slate-700">
                     {{ getConfig(item.type).name }}
                   </span>
-                  <span class="text-[10px] text-slate-600">
-                    {{ getConfig(item.type).gridWidth }}&times;{{ getConfig(item.type).gridHeight }}
+                  <span class="text-[9px] leading-tight text-slate-600">
+                    @if (item.remaining !== Infinity) {
+                      <span class="font-semibold" [class.text-red-500]="item.remaining <= 0">{{ item.remaining }} left</span>
+                    } @else {
+                      {{ getConfig(item.type).gridWidth }}&times;{{ getConfig(item.type).gridHeight }}
+                    }
                   </span>
-                </div>
-
-                @if (item.remaining !== Infinity) {
-                  <span class="text-[10px] font-semibold shrink-0"
-                    [class.text-slate-600]="item.remaining > 0"
-                    [class.text-red-400]="item.remaining <= 0"
-                  >
-                    {{ item.remaining }} left
-                  </span>
-                }
+                </span>
               </button>
             }
           </div>

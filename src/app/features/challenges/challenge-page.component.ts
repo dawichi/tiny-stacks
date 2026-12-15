@@ -5,7 +5,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { ArrowLeft, Check, Clock, LucideAngularModule, Play, RotateCcw, Star, X } from 'lucide-angular';
 import type { RunMetric } from '../../core/challenges/challenge.model';
 import { ChallengeService } from '../../core/challenges/challenge.service';
-import { starTiers } from '../../core/challenges/challenge-conditions';
+import { SLO_ERROR_RATE, starTiers, WORKS_ERROR_RATE } from '../../core/challenges/challenge-conditions';
 import { CHAPTERS, CONCEPT_LABELS } from '../../core/challenges/challenge-definitions';
 import { GameStateService } from '../../core/game/game-state.service';
 import { DB_OPERATION_COST, serviceCostPerSecond } from '../../core/game/service-types.config';
@@ -82,9 +82,15 @@ export class ChallengePageComponent implements OnInit {
         const challenge = this.challenge();
         const result = this.lastResult();
         if (!challenge) return [];
+        const rules = [
+            `< ${WORKS_ERROR_RATE}% errors`,
+            `< ${SLO_ERROR_RATE}%, P95 < ${challenge.sloP95Ms} ms`,
+            `≤ $${challenge.budget}`,
+        ];
         return starTiers(challenge.sloP95Ms, challenge.budget).map((tier, index) => ({
             label: tier.label,
             description: tier.description,
+            rule: rules[index] ?? '',
             earned: result?.tiers[index]?.earned ?? this.starStatus()[index] ?? false,
         }));
     });

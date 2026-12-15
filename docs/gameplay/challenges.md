@@ -12,7 +12,7 @@ Every level uses the same three star tiers. Only the SLO and budget change betwe
 | ★2 | Meets the SLO | Error rate below 1% and P95 latency below the level's SLO. |
 | ★3 | Within budget | ★2, plus total run cost at or below the level's budget. |
 
-- Requirements are checked before stars. A level with a failed requirement scores 0 stars, whatever the metrics say. Requirements are rare and only state what the story demands, such as "every request enters through the Gateway" or "no write is lost". They never describe the solution's shape.
+- Requirements are checked before stars. A level with a failed requirement scores 0 stars, whatever the metrics say. Requirements are rare and only state what the story demands, such as "all traffic enters via the Gateway" or "no acknowledged write is lost". They never describe the solution's shape.
 - SLOs come from a fixed set: 500, 800, 1000, or 1500 ms. The 1500 ms SLO is reserved for levels where clients retry, because a retried request carries the latency of its earlier attempts.
 - Cost is the infrastructure bill for the run (per-second service costs) plus Database operations. Cache sizes cost more as they grow.
 - The first level is open immediately. Each later level unlocks after earning at least one star on the previous one.
@@ -31,7 +31,7 @@ Ten levels in six chapters. Each level introduces at most one concept. The capst
 | 4 | Unreliable Hosts | Scale and survive | Load balancing | 800 ms | $330 | Both REST services crash at different times during the run. | A Load Balancer in front of both, so failed hosts are ejected and requests retried on the healthy one. |
 | 5 | Order Rush | Writes | Async writes | 800 ms | $265 | A write-heavy order rush overloads the Database. No write may be lost. | Send writes through a Message Queue, keep reads on the Database path. |
 | 6 | Flash Sale | Writes | (combination) | 800 ms | $275 | Browsing and buying peak together. A queue or a Cache alone is not enough. | Cache for reads and Queue for writes. |
-| 7 | Scrapers | The edge | Gateway auth | 800 ms | $330 | 40% of traffic is bots crawling 3000 keys, which wrecks the Cache. Requirement: every request enters through the Gateway. | A Gateway as the only entry point blocks the bots. |
+| 7 | Scrapers | The edge | Gateway auth | 800 ms | $330 | 40% of traffic is bots crawling 3000 keys, which wrecks the Cache. Requirement: all traffic enters via the Gateway. | A Gateway as the only entry point blocks the bots. |
 | 8 | Checkout | The edge | Path rules | 800 ms | $375 | Orders may be queued, but payments are confirmed synchronously and fail at a Queue. No write may be lost. | Path rules: orders go to the Queue, payments go straight to the Database. |
 | 9 | Retry Storm | Failure under pressure | Rate limiting | 1500 ms | $460 | A 1.5 s TV-ad surge triggers client timeouts and retries that keep the system overloaded long after the surge. | A Gateway rate limit sheds the surge quickly so the system recovers. |
 | 10 | Launch Day | Launch | (combination) | 1000 ms | $470 | Greenfield board, 56 req/s peak, a backend outage, client retries, payments and orders. Requirements: Gateway entry and no lost writes. | Gateway, Load Balancer over two REST services, sized Cache, Queue for orders, path rules for payments. |
