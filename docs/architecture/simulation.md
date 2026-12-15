@@ -39,4 +39,11 @@ Live metrics include completions, failures, active requests, average and P95 lat
 
 Cost is the sum of each service's per-second cost over the run, plus a fixed cost per Database operation.
 
+A finished run also produces a `RunReport`, used only by the results dialog, never by scoring:
+
+- **Timeline**: one point per second of the run, drain included, with requests answered, requests failed for good (after retries), P95 latency of that second's answers, and the traffic phase.
+- **Per-service stats**: client attempts that failed there by cause (`overloaded`, `down`, `noRoute`, `rateLimited`, `needsAnswer`, `backlogFull`, `timeout`, `unfinished`), time client requests spent there, peak load (queue plus workers in use), and average worker utilization while traffic ran.
+
+Collecting the report draws no random numbers, so it never changes a run's results. `run-diagnosis.ts` turns the report into findings, as described in [Challenge Goals and Calibration](../gameplay/challenges.md#results-report).
+
 Challenge scoring and level calibration are documented in [Challenge Goals and Calibration](../gameplay/challenges.md). Recheck `simulation.spec.ts`, the balance harness, and the fixtures when changing routing, capacity, time, or metrics.

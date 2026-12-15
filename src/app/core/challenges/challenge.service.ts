@@ -2,7 +2,7 @@ import { computed, Injectable, inject, signal } from '@angular/core';
 import { GameStateService } from '../game/game-state.service';
 import type { ServiceType } from '../game/service-types.config';
 import { seedFromString } from '../game/sim-random';
-import type { SimOutage } from '../game/sim-types';
+import type { RunReport, SimOutage } from '../game/sim-types';
 import { TickEngineService } from '../game/tick-engine.service';
 import { CHALLENGE_PROGRESS_VERSION, StorageKeys, StorageService } from '../storage/storage.service';
 import { sanitizeProgress } from '../storage/storage-schema';
@@ -30,6 +30,8 @@ export class ChallengeService {
     readonly activeChallenge = signal<ChallengeDefinition | null>(null);
     readonly phase = signal<ChallengePhase>('build');
     readonly lastResult = signal<DeployResult | null>(null);
+    /** Timeline and per-service details of the last deploy, for the results report */
+    readonly lastReport = signal<RunReport | null>(null);
     readonly progress = signal<ChallengeProgress>(this.loadProgress());
 
     /** Live status of the level's board-shape requirements. Deploy checks them again with the metric ones. */
@@ -93,6 +95,7 @@ export class ChallengeService {
         this.activeChallenge.set(def);
         this.phase.set('build');
         this.lastResult.set(null);
+        this.lastReport.set(null);
         this.unsubscribeTick = this.tickEngine.onTick(() => this.checkDeploy());
         return true;
     }
@@ -104,6 +107,7 @@ export class ChallengeService {
         this.activeChallenge.set(null);
         this.phase.set('build');
         this.lastResult.set(null);
+        this.lastReport.set(null);
         this.outages = [];
         this.gameState.reset();
     }
@@ -118,6 +122,7 @@ export class ChallengeService {
         this.tickEngine.seed(seedFromString(challenge.id));
         this.tickEngine.startRun(this.outages);
         this.lastResult.set(null);
+        this.lastReport.set(null);
         this.phase.set('deploying');
     }
 
@@ -127,6 +132,7 @@ export class ChallengeService {
         this.tickEngine.endRun();
         this.gameState.editable.set(true);
         this.lastResult.set(null);
+        this.lastReport.set(null);
         this.phase.set('build');
     }
 
@@ -141,6 +147,7 @@ export class ChallengeService {
         const board = { services: this.gameState.services(), connections: this.gameState.connections() };
         const result = scoreDeploy(challenge, board, run.summary);
         this.lastResult.set(result);
+        this.lastReport.set(run.report);
         this.phase.set('results');
         this.tickEngine.pause();
         this.saveProgress(challenge.id, result);

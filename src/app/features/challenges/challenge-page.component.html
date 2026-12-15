@@ -194,7 +194,7 @@
   @if (results(); as result) {
     <div class="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm">
       <section
-        class="panel-in max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/60 bg-white/95 p-7 shadow-2xl"
+        class="panel-in max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-white/60 bg-white/95 p-7 shadow-2xl"
         role="dialog"
         aria-modal="true"
         aria-labelledby="challenge-results-title"
@@ -219,6 +219,10 @@
             </div>
           }
         </div>
+
+        @if (lastReport(); as report) {
+          <app-run-report [timeline]="report.timeline" [findings]="diagnosis()" [slo]="challenge()?.sloP95Ms ?? 0" />
+        }
 
         @if (result.requirements.length > 0) {
           <h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-600">Requirements</h3>

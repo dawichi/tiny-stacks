@@ -13,8 +13,10 @@ import { createRandom } from './sim-random';
 import {
     BOT_COLOR,
     type CacheStats,
+    type FailureCause,
     REQUEST_METHOD_COLORS,
     RequestMethod,
+    type RunReport,
     type RunState,
     type RunSummary,
     type ServiceRuntimeState,
@@ -135,6 +137,7 @@ interface ActiveRun {
     collector: RunCollector;
     finished: boolean;
     summary: RunSummary | null;
+    report: RunReport | null;
 }
 
 /** A client retry waiting for its backoff to pass */
@@ -253,6 +256,7 @@ export class Simulation {
             collector: new RunCollector(),
             finished: false,
             summary: null,
+            report: null,
         };
     }
 
@@ -306,6 +310,7 @@ export class Simulation {
             phaseLabel: this.phaseLabel(run),
             finished: run.finished,
             summary: run.summary,
+            report: run.report,
         };
     }
 
@@ -360,6 +365,7 @@ export class Simulation {
     step(board: Board, dt: number): void {
         this.now += dt;
         const ctx = this.buildContext(board);
+        if (this.run && !this.run.finished) this.run.collector.beginStep(this.run.elapsedMs, this.phaseLabel(this.run));
 
         this.syncRuntime(ctx);
         this.dropOrphans(ctx);
@@ -376,7 +382,7 @@ export class Simulation {
         this.removeFinished();
         this.decayPops(dt);
         this.metricsCollector.prune(this.now);
-        this.advanceRun(dt);
+        this.advanceRun(dt, ctx);
     }
 
     private buildContext(board: Board): StepContext {
@@ -451,7 +457,7 @@ export class Simulation {
             state.queue = [];
             state.processing = [];
             state.processingProgress.clear();
-            for (const req of stranded) this.fail(req, svc.id, true);
+            for (const req of stranded) this.fail(req, svc.id, true, 'down');
         }
     }
 
@@ -501,7 +507,7 @@ export class Simulation {
         this.requests.push(req);
         const conn = this.pickConnection(origin, ctx.outgoing.get(origin.id) ?? [], req, ctx);
         if (conn) this.send(req, conn, ctx);
-        else this.fail(req, origin.id, false);
+        else this.fail(req, origin.id, false, 'noRoute');
     }
 
     private spawnRetries(ctx: StepContext): void {
@@ -650,13 +656,13 @@ export class Simulation {
             const target = ctx.services.get(targetId);
             const state = this.runtime.get(targetId);
             if (!target || !state || this.isDown(targetId)) {
-                if (!this.retryFromBalancer(req, conn, ctx)) this.fail(req, targetId, true);
+                if (!this.retryFromBalancer(req, conn, ctx)) this.fail(req, targetId, true, 'down');
                 continue;
             }
             if (target.type === ServiceType.API_GATEWAY && !this.admitAtGateway(req, target)) continue;
             const config = getServiceConfig(target.type);
             if (state.queue.length + state.processing.length >= config.queueSize + config.maxConcurrency) {
-                this.fail(req, targetId, true);
+                this.fail(req, targetId, true, 'overloaded');
                 continue;
             }
             req.status = 'queued';
@@ -703,7 +709,7 @@ export class Simulation {
         }
         this.metricsCollector.rateLimited++;
         req.currentServiceId = gateway.id;
-        this.fail(req, gateway.id, false);
+        this.fail(req, gateway.id, false, 'rateLimited');
         return false;
     }
 
@@ -719,6 +725,8 @@ export class Simulation {
             this.startProcessing(svc, state, []);
 
             if (svc.type === ServiceType.CACHE) this.retryAbandonedWaits(svc, state, ctx);
+
+            if (this.runActive) this.recordLoad(svc, state, dt);
 
             // Waiting counts as latency (only for requests someone is waiting on)
             for (const req of state.queue) req.totalLatency += dt;
@@ -748,6 +756,29 @@ export class Simulation {
             // Freed slots pick up the next request right away, with the time left in this step
             if (config.maxConcurrency > 0) this.startProcessing(svc, state, leftovers);
         }
+    }
+
+    /** Run report: how busy this service is during this step, and how much client time it holds */
+    private recordLoad(svc: PlacedService, state: ServiceRuntimeState, dt: number): void {
+        const run = this.run;
+        if (!run) return;
+        const config = getServiceConfig(svc.type);
+        const counts = (req: SimRequest) => req.kind === 'client' && !req.bot && !req.abandoned;
+        let held = 0;
+        for (const list of [state.queue, state.processing, state.waiting, state.backlog]) {
+            for (const req of list) if (counts(req)) held++;
+        }
+        const slots = config.queueSize + config.maxConcurrency;
+        const load = slots > 0 ? (state.queue.length + state.processing.length) / slots : 0;
+        const trafficOn = run.elapsedMs < run.durationMs;
+        run.collector.recordServiceLoad(
+            svc.id,
+            held * dt,
+            load,
+            trafficOn ? state.processing.length : 0,
+            config.maxConcurrency,
+            trafficOn ? dt : 0,
+        );
     }
 
     private startProcessing(svc: PlacedService, state: ServiceRuntimeState, headStart: number[]): void {
@@ -812,7 +843,7 @@ export class Simulation {
     private forward(svc: PlacedService, req: SimRequest, ctx: StepContext): boolean {
         const conn = this.pickConnection(svc, ctx.outgoing.get(svc.id) ?? [], req, ctx);
         if (!conn) {
-            this.fail(req, svc.id, false);
+            this.fail(req, svc.id, false, 'noRoute');
             return false;
         }
         this.send(req, conn, ctx);
@@ -880,11 +911,11 @@ export class Simulation {
         }
 
         if (req.sync) {
-            this.fail(req, svc.id, false);
+            this.fail(req, svc.id, false, 'needsAnswer');
             return;
         }
         if (full) {
-            this.fail(req, svc.id, false);
+            this.fail(req, svc.id, false, 'backlogFull');
             return;
         }
         if (req.bot) {
@@ -959,7 +990,7 @@ export class Simulation {
                 if (!req) break;
                 const conn = this.pickConnection(svc, outgoing, req, ctx);
                 if (!conn) {
-                    this.fail(req, svc.id, false);
+                    this.fail(req, svc.id, false, 'noRoute');
                     continue;
                 }
                 req.mqSlot = svc.id;
@@ -1073,7 +1104,7 @@ export class Simulation {
      * A request failed at a service. Client failures are what the player is measured on (after retries).
      * Messages are retried from their queue when the failure is transient (`retry`), otherwise lost.
      */
-    private fail(req: SimRequest, serviceId: string, retry: boolean): void {
+    private fail(req: SimRequest, serviceId: string, retry: boolean, cause: FailureCause): void {
         req.mqSlot = null;
         this.markFailure(serviceId);
         // A failed fetch will never fill these caches: whoever waits on it fetches again
@@ -1094,7 +1125,9 @@ export class Simulation {
         }
 
         req.status = 'failed';
-        if (!req.abandoned) this.attemptFailed(req, req.totalLatency);
+        if (req.abandoned) return;
+        if (!req.bot && this.runActive) this.run?.collector.recordAttemptFailure(serviceId, cause);
+        this.attemptFailed(req, req.totalLatency);
     }
 
     /** A client attempt is over without an answer: retry it after a backoff, or record the failure */
@@ -1123,6 +1156,7 @@ export class Simulation {
             const timeout = this.trafficFor(req.originServiceId).timeoutMs;
             if (timeout === undefined || req.totalLatency < timeout) continue;
             req.abandoned = true;
+            if (this.runActive) this.run?.collector.recordAttemptFailure(req.currentServiceId, 'timeout');
             this.attemptFailed(req, timeout);
         }
     }
@@ -1184,7 +1218,7 @@ export class Simulation {
      * answered or failed, retries done, queued writes delivered. After the drain window, whatever is left
      * counts against the player.
      */
-    private advanceRun(dt: number): void {
+    private advanceRun(dt: number, ctx: StepContext): void {
         const run = this.run;
         if (!run || run.finished) return;
         run.elapsedMs += dt;
@@ -1197,6 +1231,7 @@ export class Simulation {
 
         for (const req of openClients) {
             req.status = 'failed';
+            run.collector.recordAttemptFailure(req.currentServiceId, 'unfinished');
             run.collector.recordFailure();
             this.metricsCollector.recordFailure(this.now);
         }
@@ -1211,6 +1246,7 @@ export class Simulation {
         }
         run.finished = true;
         run.summary = run.collector.summarize(run.durationMs);
+        run.report = run.collector.report(run.durationMs, [...ctx.services.keys()]);
         this.removeFinished();
     }
 

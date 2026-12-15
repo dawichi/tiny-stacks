@@ -61,6 +61,15 @@ Run `bun run balance:report` to print the current measurements as a Markdown tab
 | Retry Storm | 0★ · 45.5% · 4563 ms · $443 | 0★ · 45.5% · 4563 ms · $443 | 3★ · 0.0% · 1148 ms · $433 | 2★ · 0.0% · 401 ms · $491 | 6% |
 | Launch Day | 0★ · requirement failed | 1★ · 1.3% · 891 ms · $401 | 3★ · 0.0% · 787 ms · $427 | 2★ · 0.0% · 877 ms · $531 | 9% |
 
+## Results report
+
+After a deploy, the results dialog explains the run instead of only scoring it:
+
+- **Diagnosis**: up to four findings from `run-diagnosis.ts`, each with a next step. Failures name the service and cause that turned away the most attempts (any source with at least 15% of them gets its own finding). A missed SLO names the service where client requests spent the most time, and the second when latency peaked. A ★2 run over budget lists the biggest costs, then flags a Cache sized above what the level pre-placed, or replicas whose combined work would fit in one fewer at under 70% busy. Lost writes get their own finding. A clean ★3 run says how much SLO and budget it had to spare.
+- **Timeline**: two charts on the same time axis, never one chart with two scales. The first shows requests answered and failed per second, the second shows P95 per second against a dashed SLO line. Traffic phases are shaded bands. Hovering a second shows its numbers, and a screen-reader table lists every second.
+
+Hints are written per cause and service type, so a new service type or failure cause needs its own wording. `run-diagnosis.spec.ts` deploys every level's reference boards and checks the findings: intended boards report no bottleneck, every overbuilt board explains its extra spend, and the starting boards point at the level's lesson.
+
 ## Progress storage
 
 Challenge progress is stored as `{ version: 2, levels }`. Progress from the previous eight-level design (unversioned) is discarded on load, because its levels and stars no longer mean the same thing.

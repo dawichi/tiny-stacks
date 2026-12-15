@@ -7,6 +7,7 @@ import type { RunMetric } from '../../core/challenges/challenge.model';
 import { ChallengeService } from '../../core/challenges/challenge.service';
 import { SLO_ERROR_RATE, starTiers, WORKS_ERROR_RATE } from '../../core/challenges/challenge-conditions';
 import { CHAPTERS, CONCEPT_LABELS } from '../../core/challenges/challenge-definitions';
+import { diagnoseRun } from '../../core/challenges/run-diagnosis';
 import { GameStateService } from '../../core/game/game-state.service';
 import { DB_OPERATION_COST, serviceCostPerSecond } from '../../core/game/service-types.config';
 import { SIM_SPEEDS, TickEngineService } from '../../core/game/tick-engine.service';
@@ -14,6 +15,7 @@ import { GameBoardComponent } from '../board/game-board.component';
 import { ServiceInspectorComponent } from '../inspector/service-inspector.component';
 import { ServicePaletteComponent } from '../palette/service-palette.component';
 import { ScreenGuardComponent } from '../screen-guard/screen-guard.component';
+import { RunReportComponent } from './run-report.component';
 
 @Component({
     selector: 'app-challenge-page',
@@ -25,6 +27,7 @@ import { ScreenGuardComponent } from '../screen-guard/screen-guard.component';
         ServicePaletteComponent,
         ServiceInspectorComponent,
         ScreenGuardComponent,
+        RunReportComponent,
     ],
     templateUrl: './challenge-page.component.html',
     styles: [
@@ -62,6 +65,15 @@ export class ChallengePageComponent implements OnInit {
     protected readonly phase = this.challengeService.phase;
     protected readonly lastResult = this.challengeService.lastResult;
     protected readonly results = computed(() => (this.phase() === 'results' ? this.lastResult() : null));
+    protected readonly lastReport = this.challengeService.lastReport;
+    protected readonly diagnosis = computed(() => {
+        const challenge = this.challenge();
+        const result = this.lastResult();
+        const report = this.lastReport();
+        if (!challenge || !result || !report) return [];
+        const board = { services: this.gameState.services(), connections: this.gameState.connections() };
+        return diagnoseRun(challenge, board, result, report);
+    });
     protected readonly run = this.tickEngine.run;
     protected readonly metrics = this.tickEngine.metrics;
     protected readonly speed = this.tickEngine.speed;

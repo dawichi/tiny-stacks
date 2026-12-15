@@ -38,7 +38,7 @@ Reference for fixed-position panels, toasts, and overlays. Check this map before
 | Star toasts | `challenge-page.component.html` | `bottom-6 right-72` | 90 | dynamic | Challenges |
 | Tutorial celebration | `tutorial-page.component.html` | `inset-0` | 100 | full screen | Tutorial |
 | Challenge briefing | `challenge-page.component.html` | `inset-0` | 100 | full screen | Challenges |
-| Challenge results | `challenge-page.component.html` | `inset-0` | 100 | full screen | Challenges |
+| Challenge results | `challenge-page.component.html`, `run-report.component.ts` | `inset-0` | 100 | full screen | Challenges |
 | Settings overlay | `settings.component.ts` | `inset-0` | 200 | full screen | All screens |
 
 ## Placement rules

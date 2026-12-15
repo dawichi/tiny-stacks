@@ -18,7 +18,7 @@ Tutorial is recommended and optional. Sandbox and the first Challenge are availa
 
 - `src/app/core/game/` owns board rules, the simulation model, tick engine, service configuration, routing, and metrics.
 - `src/app/core/storage/` owns typed local-storage access and validation of values read from storage.
-- `src/app/core/challenges/` owns challenge definitions, board setup, requirement checks, deploy scoring, the balance harness, and progress.
+- `src/app/core/challenges/` owns challenge definitions, board setup, requirement checks, deploy scoring, the post-deploy diagnosis, the balance harness, and progress.
 - `src/app/core/tutorial/` owns tutorial steps and completion state.
 - `src/app/features/` contains routed screens and UI components grouped by feature.
 - `src/app/app.routes.ts` defines the public routes.

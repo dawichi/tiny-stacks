@@ -233,6 +233,60 @@ export interface RunSummary {
 }
 
 /**
+ * Why a client attempt failed at a service:
+ * - `overloaded`: its queue was full
+ * - `down`: it was down (scripted outage)
+ * - `noRoute`: no outgoing connection accepted the request
+ * - `rateLimited`: a Gateway's rate limit rejected it
+ * - `needsAnswer`: a Message Queue can't answer reads or sync writes
+ * - `backlogFull`: a Message Queue's backlog was full
+ * - `timeout`: the client gave up while the request was here
+ * - `unfinished`: still here when the run's drain window closed
+ */
+export type FailureCause =
+    | 'overloaded'
+    | 'down'
+    | 'noRoute'
+    | 'rateLimited'
+    | 'needsAnswer'
+    | 'backlogFull'
+    | 'timeout'
+    | 'unfinished';
+
+/** One second of a deploy run */
+export interface RunTimelinePoint {
+    /** Start of this second, from the start of the run (ms) */
+    atMs: number;
+    /** Client requests answered during this second */
+    completed: number;
+    /** Client requests that failed for good during this second (after retries) */
+    failed: number;
+    /** P95 latency of this second's answers (ms), 0 when there were none */
+    p95Latency: number;
+    /** Traffic phase at the start of this second ("Draining" once traffic stopped) */
+    phase: string;
+}
+
+/** What one service did during a deploy run */
+export interface ServiceRunStats {
+    serviceId: string;
+    /** Client attempts that failed here, by cause (first attempts and retries alike) */
+    failures: Partial<Record<FailureCause, number>>;
+    /** Time client requests spent here, queued, processing or waiting, summed over requests (ms) */
+    requestTimeMs: number;
+    /** Highest share of its queue and workers in use at once (0 to 1) */
+    peakLoad: number;
+    /** Average share of its workers busy while traffic ran (0 to 1) */
+    utilization: number;
+}
+
+/** Details of a finished deploy run, for the results report. Scoring only uses `RunSummary`. */
+export interface RunReport {
+    timeline: RunTimelinePoint[];
+    services: ServiceRunStats[];
+}
+
+/**
  * Progress of a scripted deploy run
  */
 export interface RunState {
@@ -242,4 +296,5 @@ export interface RunState {
     /** True after traffic stopped and in-flight requests drained (or timed out) */
     finished: boolean;
     summary: RunSummary | null;
+    report: RunReport | null;
 }

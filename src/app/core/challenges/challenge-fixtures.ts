@@ -8,7 +8,7 @@ import {
 } from '../game/game-state.service';
 import { getServiceConfig, PortDirection, type ServiceSettings, ServiceType } from '../game/service-types.config';
 import { seedFromString } from '../game/sim-random';
-import { type RequestMethod, WRITE_METHODS } from '../game/sim-types';
+import { type RequestMethod, type RunReport, WRITE_METHODS } from '../game/sim-types';
 import { Simulation } from '../game/simulation';
 import type { ChallengeDefinition, DeployResult } from './challenge.model';
 import { CHALLENGE_DEFINITIONS } from './challenge-definitions';
@@ -354,6 +354,15 @@ export function deployLevel(
     ops: FixtureOp[] = [],
     seed = seedFromString(def.id),
 ): DeployResult {
+    return deployLevelWithReport(def, ops, seed).result;
+}
+
+/** `deployLevel`, plus the board it ran and the run report the results dialog diagnoses */
+export function deployLevelWithReport(
+    def: ChallengeDefinition,
+    ops: FixtureOp[] = [],
+    seed = seedFromString(def.id),
+): { result: DeployResult; report: RunReport; board: Board } {
     const setup = buildChallengeSetup(def);
     const board = applyFixture(def, setup.board, setup.serviceIds, ops);
     const sim = new Simulation(seed);
@@ -363,7 +372,9 @@ export function deployLevel(
     for (let i = 0; i < 60 * 120; i++) {
         sim.step(board, stepMs);
         const run = sim.runState();
-        if (run?.finished && run.summary) return scoreDeploy(def, board, run.summary);
+        if (run?.finished && run.summary && run.report) {
+            return { result: scoreDeploy(def, board, run.summary), report: run.report, board };
+        }
     }
     throw new Error(`Deploy of ${def.id} did not finish`);
 }
