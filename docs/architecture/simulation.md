@@ -1,27 +1,42 @@
 # Simulation Model
 
-`src/app/core/game/simulation.ts` is the framework-independent simulation engine. `TickEngineService` supplies the active board and traffic settings, advances the engine, and publishes immutable Angular signal snapshots.
+`src/app/core/game/simulation.ts` is the framework-independent simulation engine. `TickEngineService` supplies the active board and traffic settings, advances the engine, and publishes immutable Angular signal snapshots. The reasons behind the mechanics introduced for the ten-level progression are recorded in [ADR 0001](../adr/0001-outcome-based-challenge-scoring.md).
 
 ## Time and runs
 
 - The normal engine advances at 60 ticks per second.
 - Speed controls run 1, 2, or 4 simulation steps per real tick. They change simulation speed without changing the model's per-step behavior.
-- Simulation time drives traffic phases, outages, queue processing, cache expiry, and metrics. Results do not depend on wall-clock time.
-- Challenge runs seed routing and traffic from the challenge ID. Retrying the same level uses the same seed.
+- Simulation time drives traffic phases, outages, queue processing, cache expiry, retries, and metrics. Results do not depend on wall-clock time.
+- Challenge runs seed routing, traffic, keys, and processing times from the challenge ID. Retrying the same level uses the same seed.
+- A scripted run issues traffic for its phases, then drains for up to `RUN_DRAIN_MS` (10 s) while open client requests, pending retries, and queued writes finish. Writes still queued after the drain count as lost.
 - A deployment summary is measured for the scripted run. Sandbox metrics are rolling live metrics and are separate from challenge scoring.
+
+## Traffic
+
+- Each Origin has a traffic pattern: a request rate, optional phases with their own rates, and a weighted distribution of entries.
+- An entry names a method and a resource family (`products`, `orders`, ...). Entries can also set:
+  - `keys` and `skew`: the request picks a key with Zipf popularity, so a few keys are hot and the rest form a long tail.
+  - `bot`: the request comes from a scraper. Bots load the system but never count in player metrics. A Gateway blocks them.
+  - `sync`: the client waits for confirmation that the write landed. A sync write fails at a Message Queue.
+- A pattern can set client behavior: `timeoutMs`, `retries`, and `backoffMs`. A client that times out abandons its attempt and retries after an exponential backoff with 0.5x to 1.5x jitter. The abandoned attempt keeps using capacity until it finishes, so retries add load. A retried request's latency includes its earlier attempts.
 
 ## Request flow
 
 Requests move through the board's directed service graph and return along the recorded route. Service queues, processing capacity, hop latency, outages, and service-specific behavior affect completion and latency.
 
-- If a service has outgoing connections but none accepts the request method, the request fails. REST and Database services with no downstream connection act as terminal services.
-- A Cache serves hits quickly, sends misses to its backing route, caches returned reads, expires entries after its TTL, and invalidates upstream entries after writes reach the associated Database.
-- A Message Queue acknowledges write requests and delivers them asynchronously. GET requests sent to a Queue fail because a queue cannot return a read response.
-- A Load Balancer selects the least busy healthy target. Other services select among eligible outgoing connections using configured weights.
-- Queue delivery failures may be retried; messages are dropped when the configured backlog is full.
+- REST and Database processing times vary (Erlang-2 distribution, capped at 4x the base time), so P95 latency reflects real tail behavior, not just queue depth. Other services use constant times.
+- If a service has outgoing connections but none accepts the request, the request fails. A connection accepts a request when its method rule and its path rule (resource families) both allow it. Empty rules allow everything. REST and Database services with no downstream connection act as terminal services.
+- **Cache**: an LRU cache keyed by resource and key. Hits return quickly; misses go to the backing route and the response is cached. Entries expire after a 60 s TTL, and writes that reach the associated Database invalidate the key. Sizes: small (50 keys, $1/s), medium (200 keys, $2/s), large (1000 keys, $4/s).
+- **Message Queue**: acknowledges asynchronous writes right away and delivers them in the background. GET requests and sync writes fail at a Queue, because nobody can answer them there. Write lag (time from acknowledgement to landing) is measured.
+- **Load Balancer**: sends each request to the least busy healthy target. When a target fails a request, the balancer ejects it for 2 s (passive health check) and retries the request once on another target.
+- **API Gateway**: blocks bot traffic. With a rate limit set (5 to 200 req/s), it admits requests through a token bucket with a 0.25 s burst and rejects the rest immediately.
+- Other services select among eligible outgoing connections using configured weights.
+- Outages either take a service down (requests to it fail) or slow it down by a factor.
 
 ## Metrics
 
-Live metrics include completions, failures, active requests, average and P95 latency, throughput, error rate, estimated cost, and asynchronous queue state. Challenge deployment results separately include run duration, completed and failed client requests, latency, throughput, total cost, and Database operations.
+Live metrics include completions, failures, active requests, average and P95 latency, throughput, error rate, estimated cost, queue state, bots blocked, and rate-limited requests. Challenge deployment results include run duration, completed and failed client requests, latency, throughput, total cost, Database operations, lost writes, and P95 write lag.
 
-Challenge thresholds and level calibration are documented in [Challenge Goals and Calibration](../gameplay/challenges.md). Recheck the simulation tests and fixtures when changing routing, capacity, time, or metrics.
+Cost is the sum of each service's per-second cost over the run, plus a fixed cost per Database operation.
+
+Challenge scoring and level calibration are documented in [Challenge Goals and Calibration](../gameplay/challenges.md). Recheck `simulation.spec.ts`, the balance harness, and the fixtures when changing routing, capacity, time, or metrics.

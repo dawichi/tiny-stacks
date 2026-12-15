@@ -9,8 +9,8 @@ tiny-stacks is a browser-only Angular game. Vercel serves the built frontend; th
 | `/` | Home | Links to the optional tutorial, Sandbox, and Challenges. |
 | `/tutorial` | Tutorial | Loads its guided board; completion is stored locally. |
 | `/sandbox` | Sandbox | Loads an editable example or the player's saved board and Origin rates. |
-| `/challenges` | Challenge list | Shows eight progressively unlocked levels. |
-| `/challenges/:id` | Challenge | Loads a challenge-owned board; deploy locks editing and scores the scripted run. |
+| `/challenges` | Challenge list | Shows ten levels in six chapters, unlocked progressively, with best cost per level. |
+| `/challenges/:id` | Challenge | Loads a challenge-owned board; deploy locks editing and scores the scripted run. Locked levels redirect to the list. |
 
 Tutorial is recommended and optional. Sandbox and the first Challenge are available without completing it.
 
@@ -18,7 +18,7 @@ Tutorial is recommended and optional. Sandbox and the first Challenge are availa
 
 - `src/app/core/game/` owns board rules, the simulation model, tick engine, service configuration, routing, and metrics.
 - `src/app/core/storage/` owns typed local-storage access and validation of values read from storage.
-- `src/app/core/challenges/` owns challenge definitions, board setup, topology evaluation, deploy scoring, and progress.
+- `src/app/core/challenges/` owns challenge definitions, board setup, requirement checks, deploy scoring, the balance harness, and progress.
 - `src/app/core/tutorial/` owns tutorial steps and completion state.
 - `src/app/features/` contains routed screens and UI components grouped by feature.
 - `src/app/app.routes.ts` defines the public routes.
@@ -27,17 +27,17 @@ Tutorial is recommended and optional. Sandbox and the first Challenge are availa
 
 ## State and persistence
 
-`GameStateService` owns the active board and undo/redo history. Loading a mode replaces the board and resets history. Challenge boards also identify pre-placed services that cannot be moved or deleted; connections remain editable.
+`GameStateService` owns the active board and undo/redo history. Loading a mode replaces the board and resets history. Challenge boards also identify pre-placed services that cannot be moved or deleted; their settings and connections remain editable.
 
 `StorageService` writes only app-owned keys in origin-scoped `localStorage`:
 
 | Key | Owner | Contents |
 |-----|-------|----------|
-| `tiny-stacks-state` | Sandbox | Versioned board and per-Origin requests-per-second rates. |
-| `tiny-stacks-challenge-progress` | Challenges | Stars and best recorded deployment metrics by challenge. |
+| `tiny-stacks-state` | Sandbox | Versioned board (including service settings and path rules) and per-Origin requests-per-second rates. |
+| `tiny-stacks-challenge-progress` | Challenges | Versioned stars and best recorded deployment metrics by challenge. |
 | `tiny-stacks-tutorial-complete` | Tutorial | Completion flag. |
 
-Sandbox board state has a version number. `sanitizeSandboxState` accepts the current shape and the legacy unversioned shape, drops unknown versions, and sanitizes services, connections, filters, and traffic rates. Challenge progress is separately sanitized. `StorageService.clearAll()` removes only these three keys; it leaves unrelated storage on the same origin alone.
+Sandbox board state has a version number (currently 2). `sanitizeSandboxState` accepts versions 1 and 2 and the legacy unversioned shape, drops unknown versions, and sanitizes services, service settings, connections, method and path rules, and traffic rates. Challenge progress is stored as version 2; progress from the earlier eight-level design is discarded because its levels no longer exist. `StorageService.clearAll()` removes only these three keys; it leaves unrelated storage on the same origin alone.
 
 The player owns this browser data. It is not synchronized to a server or backed up by the project. Clearing browser storage or switching browsers can remove progress.
 
@@ -54,4 +54,4 @@ The player owns this browser data. It is not synchronized to a server or backed 
 - Sandbox-owned board persistence prevents Tutorial and Challenges from overwriting a player's sandbox.
 - Challenge definitions are data-driven, and seeded runs make retries repeatable.
 
-These are current implementation choices documented in the code and project README. Create an ADR when a future change needs an explicit decision record with supported alternatives and consequences.
+Challenge scoring and the mechanics behind it are recorded in [ADR 0001](../adr/0001-outcome-based-challenge-scoring.md). Create an ADR when a future change needs an explicit decision record with supported alternatives and consequences.

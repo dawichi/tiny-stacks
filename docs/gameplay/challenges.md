@@ -1,29 +1,68 @@
 # Challenge Goals and Calibration
 
-Challenge definitions are the source of truth for starting boards, traffic, outages, resources, topology conditions, and deploy thresholds. A star requires both its topology and every metric threshold for that tier. Runs use a fixed seed per level so a retry repeats the traffic and routing choices.
+Challenge definitions in `src/app/core/challenges/challenge-definitions.ts` are the source of truth for starting boards, traffic, outages, palettes, requirements, SLOs, and budgets. The decision behind this scoring model is recorded in [ADR 0001](../adr/0001-outcome-based-challenge-scoring.md). Runs use a fixed seed per level, so a retry repeats the same traffic and routing choices.
 
-The table records intended baseline pressure, progression between tiers, and encoded pass thresholds. Thresholds are design targets, not measured benchmark results. Recheck `src/app/core/challenges/challenge-definitions.ts`, `challenge-evaluation.ts`, and the reference fixtures whenever challenge behavior or traffic changes.
+## Stars
 
-| Level | Baseline pressure | Star progression | Deploy thresholds |
-|-------|------------------|------------------|------------------|
-| 1 · Cache Layer | Database receives a 32 req/s peak against roughly 20 req/s of capacity. | Cache alongside the direct route → remove the bypass → route reads through Cache and writes to DB. | ★1 errors < 5%; ★2 errors < 1%, P95 < 900 ms; ★3 errors < 1%, P95 < 800 ms. |
-| 2 · Two Backends | REST 1 and then REST 2 have scheduled outages. Direct fan-out still sends traffic to a backend that is down. | Split traffic across both REST services → add an LB while keeping the bypass → make the healthy-aware LB the only entry point. | ★1 errors < 26%; ★2 errors < 18%; ★3 errors < 3%. |
-| 3 · Smart Routes | At a 36 req/s peak, random routing between Cache and the direct Database keeps too many reads on the DB path. | Commit all requests to Cache → route writes directly to DB → use explicit GET and write rules on both paths. | Each tier requires errors < 1% and P95 < 600 ms. |
-| 4 · Write Buffer | A 32 req/s order rush overloads the Database; GET requests cannot be answered by a Message Queue. | Add a queue beside DB → restrict the queue path to writes → send reads to DB and writes through the queue. | ★1 errors < 20%; ★2 errors < 1%, P95 < 800 ms; ★3 errors < 1%, P95 < 500 ms. |
-| 5 · The Gateway | Peak traffic reaches 28 req/s. Origin initially bypasses the Gateway and reads do not use a Cache. | Add a Gateway but keep the bypass → remove the bypass → add a Cache for reads. | ★1 and ★2 errors < 20%; ★3 errors < 1%, P95 < 800 ms. |
-| 6 · Scale + Cache | The REST backends are present, but Origin has no route into the system; the front-page peak is 46 req/s. | Add an LB across both REST services → put both behind the shared Cache → restrict Cache to reads and keep writes on DB paths. | ★1 throughput ≥ 15 req/s; ★2 errors < 1%, P95 < 1000 ms; ★3 errors < 1%, P95 < 900 ms. |
-| 7 · Two Paths | Both REST services send reads and writes directly to the same Database at a 36 req/s peak. | Build shared Cache and Queue paths → split reads and writes at Origin → add downstream route rules to keep Cache on reads and Queue on writes. | ★1 errors < 20%; ★2 errors < 1%, P95 < 1500 ms; ★3 errors < 1%, P95 < 800 ms. |
-| 8 · Full Stack | The board starts with only Origin and Database and no connections; the launch peak is 55 req/s. | Create a minimal Gateway-to-REST path → assemble the full stack → route reads to Cache and writes to Queue. | ★1 throughput ≥ 15 req/s; ★2 errors < 20%; ★3 errors < 1%, P95 < 1000 ms. |
+Every level uses the same three star tiers. Only the SLO and budget change between levels.
 
-## Scoring and editing
+| Stars | Name | Condition |
+|-------|------|-----------|
+| ★1 | It works | Error rate below 5%. |
+| ★2 | Meets the SLO | Error rate below 1% and P95 latency below the level's SLO. |
+| ★3 | Within budget | ★2, plus total run cost at or below the level's budget. |
 
-- Scoring checks the highest star tier first; earning a higher tier also grants the lower stars.
-- The first challenge is open immediately. Each later level unlocks after earning at least one star on the previous level.
-- Pre-placed services are locked. Connections can be edited.
-- During Deploy the board is read-only. Results offer a retry or a return to building.
+- Requirements are checked before stars. A level with a failed requirement scores 0 stars, whatever the metrics say. Requirements are rare and only state what the story demands, such as "every request enters through the Gateway" or "no write is lost". They never describe the solution's shape.
+- SLOs come from a fixed set: 500, 800, 1000, or 1500 ms. The 1500 ms SLO is reserved for levels where clients retry, because a retried request carries the latency of its earlier attempts.
+- Cost is the infrastructure bill for the run (per-second service costs) plus Database operations. Cache sizes cost more as they grow.
+- The first level is open immediately. Each later level unlocks after earning at least one star on the previous one.
+- Pre-placed services are locked in place, but their settings (Cache size, rate limit) and connections can be edited.
+- Palettes are budget-driven: services are unlimited, except the service a level introduces, which is limited to one so the lesson stays focused.
 
-## Level 7 topology note
+## Progression
 
-The level begins with both REST-to-Database bypasses visible. The reference solutions remove those bypasses, connect both REST services to the shared Cache, and connect the shared backend to the Message Queue. Without Origin rules, GET traffic can reach the Queue and fail. Splitting methods at Origin fixes that failure. The final tier also filters the shared backend's Cache and Queue links; routing writes through the Queue returns an acknowledgement before asynchronous Database delivery finishes.
+Ten levels in six chapters. Each level introduces at most one concept. The capstone of a chapter combines what the player already knows.
 
-Shared routing, queue, cache, and metric behavior is described in the [Simulation Model](../architecture/simulation.md).
+| # | Level | Chapter | Teaches | SLO | Budget | Pressure | Intended answer |
+|---|-------|---------|---------|-----|--------|----------|-----------------|
+| 1 | Hot Reads | Find the bottleneck | Cache | 800 ms | $215 | A 30 req/s peak of repeated reads drowns the Database. | Put a Cache in front of the Database and remove the bypass. |
+| 2 | Long Tail | Find the bottleneck | Cache sizing | 800 ms | $255 | The catalog has about 200 popular keys and the pre-placed small Cache holds 50. | Upgrade the Cache to medium. Large also works but blows the budget. |
+| 3 | Scale Out | Scale and survive | Scale out | 800 ms | $290 | A 60 req/s front-page peak saturates one REST backend. | Add a second REST service. |
+| 4 | Unreliable Hosts | Scale and survive | Load balancing | 800 ms | $330 | Both REST services crash at different times during the run. | A Load Balancer in front of both, so failed hosts are ejected and requests retried on the healthy one. |
+| 5 | Order Rush | Writes | Async writes | 800 ms | $265 | A write-heavy order rush overloads the Database. No write may be lost. | Send writes through a Message Queue, keep reads on the Database path. |
+| 6 | Flash Sale | Writes | (combination) | 800 ms | $275 | Browsing and buying peak together. A queue or a Cache alone is not enough. | Cache for reads and Queue for writes. |
+| 7 | Scrapers | The edge | Gateway auth | 800 ms | $330 | 40% of traffic is bots crawling 3000 keys, which wrecks the Cache. Requirement: every request enters through the Gateway. | A Gateway as the only entry point blocks the bots. |
+| 8 | Checkout | The edge | Path rules | 800 ms | $375 | Orders may be queued, but payments are confirmed synchronously and fail at a Queue. No write may be lost. | Path rules: orders go to the Queue, payments go straight to the Database. |
+| 9 | Retry Storm | Failure under pressure | Rate limiting | 1500 ms | $460 | A 1.5 s TV-ad surge triggers client timeouts and retries that keep the system overloaded long after the surge. | A Gateway rate limit sheds the surge quickly so the system recovers. |
+| 10 | Launch Day | Launch | (combination) | 1000 ms | $470 | Greenfield board, 56 req/s peak, a backend outage, client retries, payments and orders. Requirements: Gateway entry and no lost writes. | Gateway, Load Balancer over two REST services, sized Cache, Queue for orders, path rules for payments. |
+
+## Balance harness
+
+`src/app/core/challenges/balance.spec.ts` checks every level against reference boards in `challenge-fixtures.ts`. The fixtures play by the same palette and limit rules as the player. A level only ships if all of these hold:
+
+- **Starting board** earns at most ★1. Long Tail's starting board earns ★1 because a small Cache already works, just not fast enough; every other starting board earns 0★.
+- **Without the lesson**: every board that solves the level without its new concept (for example a large Cache instead of a second backend) earns at most ★1.
+- **Intended** earns ★3 with margins: cost at most 95% of budget, P95 at most 90% of the SLO, and error rate at most 0.5%. It must also earn ★3 on the robustness seeds 11, 23, 37, 41, and 59, so the answer does not depend on one lucky seed.
+- **Overbuilt** (the intended board plus extra capacity) earns exactly ★2 and costs more than the budget. Spending your way out works, but it is not the best answer.
+- **Progression** checks: concepts are introduced in order and only after their service is unlocked, limits only apply to the newly introduced service, SLOs come from the fixed set, and budgets never decrease within a chapter.
+
+Run `bun run balance:report` to print the current measurements as a Markdown table. Recheck the harness whenever the simulation, traffic, or a level changes. The report at the time of writing:
+
+| Level | Starting board | Best without the lesson | Intended | Overbuilt | Budget headroom |
+|-------|----------------|-------------------------|----------|-----------|-----------------|
+| Hot Reads | 0★ · 19.3% · 1458 ms · $199 | 0★ · 19.3% · 1458 ms · $199 | 3★ · 0.0% · 347 ms · $198 | 2★ · 0.0% · 347 ms · $276 | 8% |
+| Long Tail | 1★ · 3.5% · 1484 ms · $221 | 1★ · 3.5% · 1484 ms · $221 | 3★ · 0.0% · 634 ms · $232 | 2★ · 0.0% · 634 ms · $284 | 9% |
+| Scale Out | 0★ · 23.2% · 736 ms · $206 | 0★ · 23.2% · 736 ms · $254 | 3★ · 0.0% · 329 ms · $257 | 2★ · 0.0% · 280 ms · $305 | 11% |
+| Unreliable Hosts | 0★ · 18.8% · 313 ms · $274 | 0★ · 13.2% · 369 ms · $328 | 3★ · 0.0% · 332 ms · $302 | 2★ · 0.1% · 362 ms · $354 | 8% |
+| Order Rush | 0★ · 15.1% · 1339 ms · $210 | 1★ · 2.6% · 1269 ms · $234 | 3★ · 0.0% · 382 ms · $246 | 2★ · 0.0% · 253 ms · $349 | 7% |
+| Flash Sale | 0★ · 22.1% · 1417 ms · $204 | 1★ · 0.6% · 1126 ms · $243 | 3★ · 0.0% · 293 ms · $252 | 2★ · 0.0% · 293 ms · $330 | 8% |
+| Scrapers | 0★ · requirement failed | 0★ · requirement failed | 3★ · 0.0% · 373 ms · $302 | 2★ · 0.0% · 373 ms · $353 | 9% |
+| Checkout | 0★ · 27.4% · 1422 ms · $301 | 0★ · 10.1% · 440 ms · $345 | 3★ · 0.0% · 419 ms · $350 | 2★ · 0.0% · 422 ms · $433 | 7% |
+| Retry Storm | 0★ · 45.5% · 4563 ms · $443 | 0★ · 45.5% · 4563 ms · $443 | 3★ · 0.0% · 1148 ms · $433 | 2★ · 0.0% · 401 ms · $491 | 6% |
+| Launch Day | 0★ · requirement failed | 1★ · 1.3% · 891 ms · $401 | 3★ · 0.0% · 787 ms · $427 | 2★ · 0.0% · 877 ms · $531 | 9% |
+
+## Progress storage
+
+Challenge progress is stored as `{ version: 2, levels }`. Progress from the previous eight-level design (unversioned) is discarded on load, because its levels and stars no longer mean the same thing.
+
+Shared routing, queue, cache, retry, and metric behavior is described in the [Simulation Model](../architecture/simulation.md).

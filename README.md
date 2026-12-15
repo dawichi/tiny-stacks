@@ -50,7 +50,7 @@ The game runs entirely in your browser. It has no backend; boards and progress a
 
 - **Place** services from the palette onto the grid.
 - **Connect** an output port to an input port.
-- **Configure** route rules to send selected HTTP methods down each connection.
+- **Configure** route rules to send selected HTTP methods or paths down each connection, and tune services such as Cache size or the Gateway rate limit.
 - Select and delete a service or connection to remove it.
 
 ### Game modes
@@ -59,19 +59,19 @@ The game runs entirely in your browser. It has no backend; boards and progress a
 |------|-------------|
 | **Tutorial** | Recommended, optional walkthrough of the core mechanics. |
 | **Sandbox** | An editable example system, live metrics, adjustable Origin traffic, and no goals. |
-| **Challenges** | Eight deploy scenarios. The first is open immediately; later levels unlock as you earn stars. |
+| **Challenges** | Ten levels in six chapters. Earn a star when it works, two when it meets the latency SLO, three when it also stays within budget. Later levels unlock as you earn stars. |
 
 ### Services
 
 | Service | What it does |
 |---------|-------------|
 | **Origin** | Generates HTTP requests. In Sandbox, select an Origin to set its rate from 1 to 200 requests per second or trigger a temporary 5× spike. |
-| **API Gateway** | Provides a low-latency entry point for routing. |
+| **API Gateway** | The front door. Blocks bot traffic and can rate-limit requests so a surge is shed instead of piling up. |
 | **REST Service** | Runs application logic and becomes a bottleneck under load. |
 | **Database** | Stores data with limited concurrency and a cost per operation. |
-| **Cache** | Serves repeated reads quickly, expires entries, and invalidates them after writes reach its backing database. |
-| **Message Queue** | Acknowledges writes, then delivers them asynchronously. Reads sent to a queue fail because it cannot return data. |
-| **Load Balancer** | Routes requests to the least busy healthy backend. |
+| **Cache** | Serves repeated reads quickly and invalidates entries after writes reach its backing database. Comes in small, medium, and large sizes: bigger holds more keys and costs more. |
+| **Message Queue** | Acknowledges writes, then delivers them asynchronously. Reads and writes that need confirmation fail at a queue, because it cannot answer them. |
+| **Load Balancer** | Routes requests to the least busy healthy backend, ejects a backend that fails, and retries the request on another one. |
 
 ## Repository structure
 
