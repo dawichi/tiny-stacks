@@ -1,0 +1,33 @@
+import { expect, test } from '@playwright/test';
+import { LEVEL_IDS, openLevel, servicesUnder, unlockAllLevels } from './helpers';
+
+/**
+ * The objectives panel and the palette are fixed over the board's first columns. They must never
+ * hide a pre-placed service (see docs/design/ui-layout.md, "Board clearance for challenge levels").
+ */
+test.describe('fixed panels leave the board readable', () => {
+    for (const id of LEVEL_IDS) {
+        test(`${id}: no pre-placed service under the objectives panel or the palette`, async ({ page }) => {
+            await unlockAllLevels(page);
+            await openLevel(page, id);
+            expect(await servicesUnder(page, ['aside', 'app-service-palette .palette'])).toEqual([]);
+        });
+    }
+
+    test('sandbox example board: nothing under the live metrics or the palette', async ({ page }) => {
+        await page.goto('/sandbox');
+        await expect(page.getByRole('button', { name: 'Reset to example' })).toBeVisible();
+        expect(await servicesUnder(page, ['aside', 'app-service-palette .palette'])).toEqual([]);
+    });
+
+    test('requirement and star rule rows stay on one line', async ({ page }) => {
+        await unlockAllLevels(page);
+        await openLevel(page, 'launch-day');
+        const wrapped = await page.evaluate(() =>
+            [...document.querySelectorAll('aside li')]
+                .filter((li) => li.getBoundingClientRect().height > 20)
+                .map((li) => li.textContent?.trim()),
+        );
+        expect(wrapped).toEqual([]);
+    });
+});

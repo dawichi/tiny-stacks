@@ -59,7 +59,7 @@ The challenge objectives panel and the palette both overlap the board's first co
 - The objectives panel must end above row 6 (about 380px from the top). It keeps each requirement and star rule to one line for this reason; the Launch Day panel, with two requirements, is the tallest at about 345px.
 - The palette must start below row 6 (about 490px from the top). A five-service palette starts at about 518px.
 
-Recheck both in a browser when adding a requirement, a palette service, or a pre-placed service in columns 0 to 2.
+`e2e/layout.e2e.ts` enforces both on every level and in the Sandbox, so run `bun run e2e` after adding a requirement, a palette service, or a pre-placed service in columns 0 to 2.
 
 ## z-index ladder
 

@@ -44,9 +44,10 @@ This is the canonical project-specific instruction file for AI agents working in
 | Lint and format check | `bun run check` |
 | Production build | `bun run build` |
 | Unit tests | `bun run test` |
+| Browser tests (Playwright, starts its own dev server) | `bun run e2e` |
 | Dependency audit | `bun audit` |
 
-GitHub Actions runs the locked install, `bun run typecheck`, `bun run check`, `bun audit --audit-level=critical`, `bun run test`, and `bun run build`. It also runs weekly. Dependency alerts, the severity policy, and the direct-to-production exception are documented in [operations](operations/deployment.md) and the [security response guide](operations/dependency-security.md).
+GitHub Actions runs the locked install, `bun run typecheck`, `bun run check`, `bun audit --audit-level=critical`, `bun run test`, `bun run build`, and `bun run e2e`. It also runs weekly. Dependency alerts, the severity policy, and the direct-to-production exception are documented in [operations](operations/deployment.md) and the [security response guide](operations/dependency-security.md).
 
 ## Safe change boundaries
 
