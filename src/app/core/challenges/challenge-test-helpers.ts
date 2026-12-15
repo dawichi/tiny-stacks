@@ -1,6 +1,8 @@
 import type { GameStateService, PlacedService } from '../game/game-state.service';
 import type { ServiceType } from '../game/service-types.config';
 import type { TickEngineService } from '../game/tick-engine.service';
+import type { ChallengeDefinition } from './challenge.model';
+import { applyFixture, LEVEL_FIXTURES } from './challenge-fixtures';
 
 const TICK_MS = 1000 / 60;
 
@@ -40,4 +42,21 @@ export function mustConnect(
             `Test setup: could not connect ${source.serviceId}:${source.portIndex} → ${target.serviceId}:${target.portIndex}`,
         );
     return conn;
+}
+
+export type FixtureBoard = 'start' | 'intended' | 'overbuilt';
+
+/**
+ * Replace the active level's board with one of its reference boards. Starts from the board
+ * `ChallengeService.loadChallenge` created, so service ids keep matching the level's traffic and
+ * outages, and pre-placed services stay locked.
+ */
+export function loadFixtureBoard(gameState: GameStateService, def: ChallengeDefinition, fixture: FixtureBoard): void {
+    const fixtures = LEVEL_FIXTURES[def.id];
+    if (!fixtures) throw new Error(`Test setup: no fixtures for ${def.id}`);
+    const board = { services: gameState.services(), connections: gameState.connections() };
+    const serviceIds = [...gameState.lockedServiceIds()];
+    if (serviceIds.length !== def.services.length) throw new Error(`Test setup: ${def.id} is not the loaded level`);
+    const ops = fixture === 'start' ? [] : fixtures[fixture];
+    gameState.loadBoard(applyFixture(def, board, serviceIds, ops), serviceIds);
 }

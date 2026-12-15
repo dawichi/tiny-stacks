@@ -23,7 +23,16 @@ The development server uses `http://localhost:4200`.
 
 GitHub Actions runs on pushes, pull requests, manual dispatch, and weekly. It uses Ubuntu, Bun `1.3.4`, and `bun install --frozen-lockfile`, then runs `bun run typecheck`, `bun run check`, `bun audit --audit-level=critical`, `bun run test`, and `bun run build`.
 
-The test command runs the repository's Vitest suite. Run `bun run test` locally to execute the same test step used in CI.
+The test command runs the repository's Vitest suite. Run `bun run test` locally to execute the same test step used in CI. The suite has four layers:
+
+| Layer | Files | What it protects |
+|-------|-------|------------------|
+| Simulation | `core/game/simulation.spec.ts` | Each engine mechanic (Cache sizes, LB retries, queues, bots, path rules, retries, rate limits, slowdowns) and determinism. |
+| Balance | `core/challenges/balance.spec.ts` | Every level: starting board, solving it without the lesson, the intended board, and the overbuilt board score as designed, on several seeds. See [challenge calibration](../gameplay/challenges.md). |
+| Campaign | `core/challenges/challenge-playthrough.spec.ts` | All ten levels played in order through the real app services (tick engine, deploy, scoring, progress, unlocks). The app must give exactly the harness result, at any speed and after any build time. |
+| Rendered UI | `features/**/*.spec.ts` | Challenge list and page (briefing, deploy, results, next level, locked redirect, requirements, outage badges), inspector controls (Cache size, rate limit, path rules), and Sandbox keyboard play and persistence. `core/tutorial/tutorial.spec.ts` covers the tutorial steps. |
+
+Fixed-panel overlap on the board cannot be measured in jsdom; follow the [board clearance rules](../design/ui-layout.md#board-clearance-for-challenge-levels) and check in a browser when they could change.
 
 The full dependency report is produced with `bun audit`. CI fails for critical advisories; the accepted current baseline has no critical findings but contains high and moderate build/test dependency advisories. GitHub vulnerability alerts and Dependabot security updates are enabled. The maintainer reviews new alerts weekly; target remediation is seven days for high, 30 days for moderate, and 90 days for low severity. See the [dependency security guide](dependency-security.md) for the current scan and triage policy.
 
