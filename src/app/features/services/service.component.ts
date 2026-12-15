@@ -55,6 +55,16 @@ import type { ServiceVisualState } from '../../core/game/tick-engine.service';
         </span>
       }
 
+      @if (simulationRunning() && (runtimeVisual()?.isDown || runtimeVisual()?.isSlow)) {
+        <span
+          class="absolute -top-2 left-1/2 -translate-x-1/2 rounded px-1 text-[8px] font-bold uppercase leading-[14px] text-white shadow-sm"
+          [class.bg-red-600]="runtimeVisual()?.isDown"
+          [class.bg-amber-600]="!runtimeVisual()?.isDown"
+        >
+          {{ runtimeVisual()?.isDown ? 'Down' : 'Slow' }}
+        </span>
+      }
+
       <!-- Queue fill bar -->
       @if (showQueueBar()) {
         <div class="queue-bar absolute bottom-0 left-0 right-0 h-[3px] bg-black/10">

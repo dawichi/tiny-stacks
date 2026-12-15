@@ -2,11 +2,13 @@ import { DecimalPipe } from '@angular/common';
 import { Component, computed, DestroyRef, ElementRef, effect, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
-import { ArrowLeft, LucideAngularModule, Play, RotateCcw, Star } from 'lucide-angular';
+import { ArrowLeft, Check, Clock, LucideAngularModule, Play, RotateCcw, Star, X } from 'lucide-angular';
 import type { RunMetric } from '../../core/challenges/challenge.model';
 import { ChallengeService } from '../../core/challenges/challenge.service';
 import { starTiers } from '../../core/challenges/challenge-conditions';
+import { CHAPTERS, CONCEPT_LABELS } from '../../core/challenges/challenge-definitions';
 import { GameStateService } from '../../core/game/game-state.service';
+import { DB_OPERATION_COST, serviceCostPerSecond } from '../../core/game/service-types.config';
 import { SIM_SPEEDS, TickEngineService } from '../../core/game/tick-engine.service';
 import { GameBoardComponent } from '../board/game-board.component';
 import { ServiceInspectorComponent } from '../inspector/service-inspector.component';
@@ -51,6 +53,10 @@ export class ChallengePageComponent implements OnInit {
     protected readonly PlayIcon = Play;
     protected readonly RetryIcon = RotateCcw;
     protected readonly StarIcon = Star;
+    protected readonly CheckIcon = Check;
+    protected readonly XIcon = X;
+    protected readonly ClockIcon = Clock;
+    protected readonly dbOperationCost = DB_OPERATION_COST;
 
     protected readonly challenge = this.challengeService.activeChallenge;
     protected readonly phase = this.challengeService.phase;
@@ -78,6 +84,7 @@ export class ChallengePageComponent implements OnInit {
         if (!challenge) return [];
         return starTiers(challenge.sloP95Ms, challenge.budget).map((tier, index) => ({
             label: tier.label,
+            description: tier.description,
             earned: result?.tiers[index]?.earned ?? this.starStatus()[index] ?? false,
         }));
     });
@@ -85,6 +92,76 @@ export class ChallengePageComponent implements OnInit {
         const current = this.challenge();
         const definitions = this.challengeService.getDefinitions();
         return current !== null && definitions.findIndex((d) => d.id === current.id) < definitions.length - 1;
+    });
+    protected readonly nextLevelUnlocked = computed(() => {
+        const current = this.challenge();
+        const definitions = this.challengeService.getDefinitions();
+        if (!current) return false;
+        const next = definitions[definitions.findIndex((d) => d.id === current.id) + 1];
+        this.challengeService.progress();
+        return next !== undefined && this.challengeService.isUnlocked(next.id);
+    });
+    protected readonly chapterName = computed(
+        () => CHAPTERS.find((c) => c.number === this.challenge()?.chapter)?.name ?? '',
+    );
+    protected readonly newConcept = computed(() => {
+        const concept = this.challenge()?.teaches[0];
+        return concept ? CONCEPT_LABELS[concept] : null;
+    });
+    /** Requirements with their live status: board-shape ones are checked as you build, metric ones on deploy */
+    protected readonly requirementRows = computed(() => {
+        const challenge = this.challenge();
+        if (!challenge) return [];
+        const live = new Map(this.challengeService.liveRequirements().map((r) => [r.label, r.passed]));
+        return challenge.requirements.map((req) => ({
+            label: req.label,
+            status: req.kind === 'metric' ? 'deploy' : live.get(req.label) ? 'pass' : 'fail',
+        }));
+    });
+    /** Running cost of the services on the board over the scripted run (Database operations come on top) */
+    protected readonly infrastructureEstimate = computed(() => {
+        const challenge = this.challenge();
+        if (!challenge) return 0;
+        const durationMs = Math.max(
+            0,
+            ...challenge.traffic.map((t) => (t.pattern.phases ?? []).reduce((sum, p) => sum + p.durationMs, 0)),
+        );
+        const perSecond = this.gameState
+            .services()
+            .reduce((sum, svc) => sum + serviceCostPerSecond(svc.type, svc.settings), 0);
+        return (perSecond * durationMs) / 1000;
+    });
+    protected readonly resultStats = computed(() => {
+        const result = this.lastResult();
+        const challenge = this.challenge();
+        if (!result || !challenge) return [];
+        const s = result.summary;
+        const neutral = 'text-slate-700';
+        const tone = (ok: boolean) => (ok ? 'text-emerald-700' : 'text-rose-700');
+        const stats = [
+            { label: 'Completed', value: `${s.completed}`, tone: neutral },
+            { label: 'Error rate', value: this.formatMetric('errorRate', s.errorRate), tone: tone(s.errorRate < 1) },
+            {
+                label: 'P95 latency',
+                value: this.formatMetric('p95Latency', s.p95Latency),
+                tone: tone(s.p95Latency < challenge.sloP95Ms),
+            },
+            {
+                label: 'Deploy cost',
+                value: `${this.formatMetric('cost', s.cost)} / $${challenge.budget}`,
+                tone: tone(s.cost <= challenge.budget),
+            },
+            { label: 'Throughput', value: this.formatMetric('throughput', s.throughput), tone: neutral },
+            { label: 'DB operations', value: `${s.dbOperations}`, tone: neutral },
+        ];
+        if (s.writeLagP95 > 0 || s.lostWrites > 0) {
+            stats.push(
+                { label: 'Write lag (P95)', value: this.formatMetric('writeLagP95', s.writeLagP95), tone: neutral },
+                { label: 'Lost writes', value: `${s.lostWrites}`, tone: tone(s.lostWrites === 0) },
+            );
+        }
+        if (s.botsBlocked > 0) stats.push({ label: 'Bots blocked', value: `${s.botsBlocked}`, tone: neutral });
+        return stats;
     });
     protected readonly starsEarned = computed(() => this.lastResult()?.stars ?? 0);
     protected readonly runProgress = computed(() => {
@@ -107,7 +184,7 @@ export class ChallengePageComponent implements OnInit {
     ngOnInit(): void {
         this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
             const id = params.get('id');
-            if (!id || !this.challengeService.loadChallenge(id)) {
+            if (!id || !this.challengeService.isUnlocked(id) || !this.challengeService.loadChallenge(id)) {
                 this.router.navigate(['/challenges']);
                 return;
             }

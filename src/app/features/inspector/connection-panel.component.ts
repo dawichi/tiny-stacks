@@ -3,7 +3,8 @@ import { LucideAngularModule, Trash2, X } from 'lucide-angular';
 import type { Connection } from '../../core/game/game-state.service';
 import { GameStateService } from '../../core/game/game-state.service';
 import { getServiceConfig } from '../../core/game/service-types.config';
-import { REQUEST_METHOD_COLORS, RequestMethod } from '../../core/game/sim-types';
+import { type ConnectionFilter, REQUEST_METHOD_COLORS, RequestMethod } from '../../core/game/sim-types';
+import { DEFAULT_TRAFFIC, TickEngineService } from '../../core/game/tick-engine.service';
 
 @Component({
     selector: 'app-connection-panel',
@@ -57,6 +58,27 @@ import { REQUEST_METHOD_COLORS, RequestMethod } from '../../core/game/sim-types'
           </div>
         </div>
 
+        @if (knownResources().length > 1) {
+          <div class="mb-4">
+            <h4 class="text-[10px] font-semibold text-slate-600 uppercase tracking-wider mb-2">Path Rule</h4>
+            <div class="flex flex-wrap gap-1.5">
+              @for (r of knownResources(); track r) {
+                <button
+                  type="button"
+                  class="rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                  [class]="isResourceActive(r) ? 'border-slate-500 bg-slate-700 text-white' : 'border-slate-300 bg-transparent text-slate-700'"
+                  [attr.aria-pressed]="isResourceActive(r)"
+                  [disabled]="!gameState.editable()"
+                  (click)="onToggleResource(r)"
+                >
+                  /{{ r }}
+                </button>
+              }
+            </div>
+            <p class="mt-1.5 text-[10px] leading-snug text-slate-600">Only the highlighted paths travel down this connection.</p>
+          </div>
+        }
+
         <!-- Weight slider -->
         <div class="mb-4">
           <div class="flex items-center justify-between mb-1.5">
@@ -106,6 +128,7 @@ import { REQUEST_METHOD_COLORS, RequestMethod } from '../../core/game/sim-types'
 export class ConnectionPanelComponent {
     // ── Injected Services ──────────────────────────────────────────────
     protected readonly gameState = inject(GameStateService);
+    private readonly tickEngine = inject(TickEngineService);
 
     // ── Icon references ────────────────────────────────────────────────
     protected readonly XIcon = X;
@@ -138,10 +161,27 @@ export class ConnectionPanelComponent {
 
     protected readonly connMethods = computed(() => this.selectedConnection()?.filter?.methods ?? []);
 
+    protected readonly connResources = computed(() => this.selectedConnection()?.filter?.resources ?? []);
+
+    /** Every resource family the current traffic can request, plus any already named in this rule. */
+    protected readonly knownResources = computed(() => {
+        const names = new Set<string>();
+        const overrides = [...this.tickEngine.trafficOverrides().values()];
+        const patterns = overrides.length > 0 ? overrides : [DEFAULT_TRAFFIC];
+        for (const pattern of patterns) for (const entry of pattern.distribution) names.add(entry.resource);
+        for (const r of this.connResources()) names.add(r);
+        return [...names].sort();
+    });
+
     // ── Methods ────────────────────────────────────────────────────────
     protected isMethodActive(method: RequestMethod): boolean {
         const methods = this.connMethods();
         return methods.length === 0 || methods.includes(method);
+    }
+
+    protected isResourceActive(resource: string): boolean {
+        const resources = this.connResources();
+        return resources.length === 0 || resources.includes(resource);
     }
 
     protected methodColor(method: RequestMethod): string {
@@ -165,7 +205,32 @@ export class ConnectionPanelComponent {
 
         if (currentMethods.length === this.allMethods.length) currentMethods = [];
 
-        this.gameState.updateConnectionFilter(conn.id, { methods: currentMethods, weight: currentWeight });
+        this.gameState.updateConnectionFilter(
+            conn.id,
+            this.withResources({ methods: currentMethods, weight: currentWeight }, conn.filter?.resources),
+        );
+    }
+
+    protected onToggleResource(resource: string): void {
+        const conn = this.selectedConnection();
+        if (!conn) return;
+        const all = this.knownResources();
+        let current = conn.filter?.resources ?? [];
+
+        if (current.length === 0) current = all.filter((r) => r !== resource);
+        else if (current.includes(resource)) current = current.filter((r) => r !== resource);
+        else current = [...current, resource];
+
+        if (current.length === 0 || all.every((r) => current.includes(r))) current = [];
+
+        this.gameState.updateConnectionFilter(
+            conn.id,
+            this.withResources({ methods: conn.filter?.methods ?? [], weight: conn.filter?.weight ?? 100 }, current),
+        );
+    }
+
+    private withResources(filter: ConnectionFilter, resources: string[] | undefined): ConnectionFilter {
+        return resources && resources.length > 0 ? { ...filter, resources } : filter;
     }
 
     protected onWeightChange(event: Event): void {
@@ -176,7 +241,7 @@ export class ConnectionPanelComponent {
         const currentMethods = conn.filter?.methods ?? [];
         this.gameState.updateConnectionFilter(
             conn.id,
-            { methods: currentMethods, weight: value },
+            this.withResources({ methods: currentMethods, weight: value }, conn.filter?.resources),
             { recordHistory: false },
         );
     }

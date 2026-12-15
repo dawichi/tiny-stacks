@@ -42,20 +42,61 @@
   <app-service-inspector />
   <app-screen-guard />
 
-  @if (!showBriefing() && phase() !== 'results' && challenge()) {
-    <aside class="fixed top-6 left-6 z-50 w-64 rounded-xl border border-white/40 bg-white/75 p-4 shadow-xl backdrop-blur-md">
-      <h2 class="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-600">Deploy challenge</h2>
+  @if (!showBriefing() && phase() !== 'results' && challenge(); as level) {
+    <aside class="fixed top-6 left-6 z-50 w-64 max-h-[calc(100vh-7rem)] overflow-y-auto rounded-xl border border-white/40 bg-white/75 p-4 shadow-xl backdrop-blur-md">
+      <h2 class="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-600">Deploy challenge</h2>
+      <p class="mb-3 text-[11px] text-slate-600">Chapter {{ level.chapter }} · {{ chapterName() }}</p>
+
+      <div class="mb-3 grid grid-cols-2 gap-2">
+        <div class="rounded-lg bg-white/70 p-2">
+          <div class="text-[10px] uppercase tracking-wider text-slate-600">SLO</div>
+          <div class="text-xs font-semibold text-slate-800">P95 &lt; {{ level.sloP95Ms }} ms</div>
+        </div>
+        <div class="rounded-lg bg-white/70 p-2">
+          <div class="text-[10px] uppercase tracking-wider text-slate-600">Budget</div>
+          <div class="text-xs font-semibold text-slate-800">${{ level.budget }}</div>
+        </div>
+      </div>
 
       @if (phase() === 'build') {
         <p class="mb-2 text-xs leading-relaxed text-slate-600">
           The board runs at baseline traffic while you build. Deploy to score it under the full traffic scenario.
         </p>
-        <div class="mb-3 grid grid-cols-2 gap-2 text-[10px] text-slate-600">
+        <div class="mb-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] text-slate-600">
           <span>{{ metrics().throughput | number: '1.0-1' }} req/s</span>
           <span>{{ metrics().errorRate | number: '1.0-1' }}% errors</span>
           <span>{{ metrics().p95Latency | number: '1.0-0' }} ms P95</span>
-          <span>${{ metrics().costPerSecond | number: '1.0-0' }}/s</span>
+          <span>${{ metrics().costPerSecond | number: '1.0-1' }}/s</span>
         </div>
+        <p class="mb-3 text-[10px] leading-snug text-slate-600">
+          Services on the board cost about <strong>${{ infrastructureEstimate() | number: '1.0-0' }}</strong> for the
+          run, plus ${{ dbOperationCost }} per Database operation.
+        </p>
+
+        @if (requirementRows().length > 0) {
+          <h3 class="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600">Requirements</h3>
+          <ul class="mb-3 flex flex-col gap-1">
+            @for (req of requirementRows(); track req.label) {
+              <li class="flex items-start gap-1.5 text-[11px] leading-snug">
+                @if (req.status === 'pass') {
+                  <lucide-icon [img]="CheckIcon" [size]="12" class="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                } @else if (req.status === 'fail') {
+                  <lucide-icon [img]="XIcon" [size]="12" class="mt-0.5 shrink-0 text-rose-600" aria-hidden="true" />
+                } @else {
+                  <lucide-icon [img]="ClockIcon" [size]="12" class="mt-0.5 shrink-0 text-slate-500" aria-hidden="true" />
+                }
+                <span class="text-slate-700">
+                  {{ req.label }}
+                  <span class="sr-only">: {{ req.status === 'pass' ? 'met' : req.status === 'fail' ? 'not met' : 'checked on deploy' }}</span>
+                  @if (req.status === 'deploy') {
+                    <span class="text-slate-500">(checked on deploy)</span>
+                  }
+                </span>
+              </li>
+            }
+          </ul>
+        }
+
         <button
           class="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-800"
           (click)="onDeploy()"
@@ -82,9 +123,10 @@
               class="mt-0.5 shrink-0"
               [class]="star.earned ? 'star-filled text-amber-400' : 'text-slate-300'"
             />
-            <span class="text-[11px] leading-snug" [class]="star.earned ? 'text-slate-600 line-through' : 'text-slate-600'">
-              {{ star.label }}
-            </span>
+            <div class="text-[11px] leading-snug text-slate-600">
+              <span class="font-semibold text-slate-700">{{ star.label }}</span>
+              <span class="block">{{ star.description }}</span>
+            </div>
           </div>
         }
       </div>
@@ -92,25 +134,52 @@
   }
 
   @if (showBriefing()) {
-    <div class="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 backdrop-blur-sm">
+    <div class="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm">
       <section
-        class="panel-in mx-4 max-w-md rounded-2xl border border-white/60 bg-white/95 p-8 shadow-2xl"
+        class="panel-in max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/60 bg-white/95 p-8 shadow-2xl"
         role="dialog"
         aria-modal="true"
         aria-labelledby="challenge-briefing-title"
         tabindex="-1"
         (keydown)="onDialogKeydown($event)"
       >
-        <p class="mb-2 text-xs font-semibold uppercase tracking-wider text-blue-500">Challenge briefing</p>
+        <p class="mb-2 text-xs font-semibold uppercase tracking-wider text-blue-700">
+          Chapter {{ challenge()?.chapter }} · {{ chapterName() }}
+        </p>
         <h2 id="challenge-briefing-title" class="mb-2 text-2xl font-bold text-slate-800">{{ challenge()?.name }}</h2>
-        <p class="mb-6 text-sm leading-relaxed text-slate-600">{{ challenge()?.briefing }}</p>
+        @if (newConcept(); as concept) {
+          <p class="mb-3 inline-block rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-800">
+            New: {{ concept }}
+          </p>
+        }
+        <p class="mb-5 text-sm leading-relaxed text-slate-600">{{ challenge()?.briefing }}</p>
 
-        <h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-600">Star goals</h3>
+        <div class="mb-5 grid grid-cols-2 gap-2">
+          <div class="rounded-lg bg-slate-50 p-2.5">
+            <div class="text-[10px] uppercase tracking-wider text-slate-600">SLO</div>
+            <div class="text-sm font-semibold text-slate-800">P95 under {{ challenge()?.sloP95Ms }} ms</div>
+          </div>
+          <div class="rounded-lg bg-slate-50 p-2.5">
+            <div class="text-[10px] uppercase tracking-wider text-slate-600">Budget</div>
+            <div class="text-sm font-semibold text-slate-800">${{ challenge()?.budget }} for the run</div>
+          </div>
+        </div>
+
+        @if ((challenge()?.requirements ?? []).length > 0) {
+          <h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-600">Requirements</h3>
+          <ul class="mb-5 flex list-disc flex-col gap-1 pl-5 text-sm text-slate-600">
+            @for (req of challenge()?.requirements ?? []; track req.label) {
+              <li>{{ req.label }}</li>
+            }
+          </ul>
+        }
+
+        <h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-600">Stars</h3>
         <div class="mb-6 flex flex-col gap-2">
           @for (star of starDetails(); track $index) {
             <div class="flex items-start gap-2 text-sm text-slate-600">
               <lucide-icon [img]="StarIcon" [size]="14" class="mt-0.5 shrink-0 text-slate-300" />
-              <span>{{ star.label }}</span>
+              <span><strong class="text-slate-700">{{ star.label }}:</strong> {{ star.description }}</span>
             </div>
           }
         </div>
@@ -128,7 +197,6 @@
       </section>
     </div>
   }
-
   @if (results(); as result) {
     <div class="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm">
       <section
@@ -143,32 +211,38 @@
         </h2>
         <p class="mb-5 text-center text-sm text-slate-600">{{ result.stars }} of 3 stars earned</p>
 
+        @if (!result.requirementsPassed) {
+          <p class="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+            A requirement was not met, so this run earns no stars.
+          </p>
+        }
+
         <div class="mb-5 grid grid-cols-3 gap-2">
-          <div class="rounded-lg bg-slate-50 p-2 text-center">
-            <div class="text-sm font-semibold text-slate-700">{{ result.summary.completed }}</div>
-            <div class="text-[10px] text-slate-600">Completed</div>
-          </div>
-          <div class="rounded-lg bg-slate-50 p-2 text-center">
-            <div class="text-sm font-semibold text-slate-700">{{ result.summary.errorRate | number: '1.0-1' }}%</div>
-            <div class="text-[10px] text-slate-600">Error rate</div>
-          </div>
-          <div class="rounded-lg bg-slate-50 p-2 text-center">
-            <div class="text-sm font-semibold text-slate-700">{{ result.summary.p95Latency | number: '1.0-0' }} ms</div>
-            <div class="text-[10px] text-slate-600">P95 latency</div>
-          </div>
-          <div class="rounded-lg bg-slate-50 p-2 text-center">
-            <div class="text-sm font-semibold text-slate-700">{{ result.summary.throughput | number: '1.0-1' }}/s</div>
-            <div class="text-[10px] text-slate-600">Throughput</div>
-          </div>
-          <div class="rounded-lg bg-slate-50 p-2 text-center">
-            <div class="text-sm font-semibold text-slate-700">${{ result.summary.cost | number: '1.0-0' }}</div>
-            <div class="text-[10px] text-slate-600">Deploy cost</div>
-          </div>
-          <div class="rounded-lg bg-slate-50 p-2 text-center">
-            <div class="text-sm font-semibold text-slate-700">{{ result.summary.dbOperations }}</div>
-            <div class="text-[10px] text-slate-600">DB operations</div>
-          </div>
+          @for (stat of resultStats(); track stat.label) {
+            <div class="rounded-lg bg-slate-50 p-2 text-center">
+              <div class="text-sm font-semibold" [class]="stat.tone">{{ stat.value }}</div>
+              <div class="text-[10px] text-slate-600">{{ stat.label }}</div>
+            </div>
+          }
         </div>
+
+        @if (result.requirements.length > 0) {
+          <h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-600">Requirements</h3>
+          <ul class="mb-4 flex flex-col gap-1">
+            @for (req of result.requirements; track req.label) {
+              <li class="flex items-start justify-between gap-2 text-xs" [class]="req.passed ? 'text-emerald-700' : 'text-rose-700'">
+                <span class="flex items-start gap-1.5">
+                  <lucide-icon [img]="req.passed ? CheckIcon : XIcon" [size]="12" class="mt-0.5 shrink-0" aria-hidden="true" />
+                  {{ req.label }}
+                  <span class="sr-only">: {{ req.passed ? 'met' : 'not met' }}</span>
+                </span>
+                @if (req.actual !== undefined) {
+                  <span class="shrink-0">{{ req.actual | number: '1.0-0' }}</span>
+                }
+              </li>
+            }
+          </ul>
+        }
 
         <div class="mb-6 flex flex-col gap-3">
           @for (tier of result.tiers; track $index) {
@@ -176,22 +250,18 @@
               <div class="mb-2 flex items-center gap-2">
                 <lucide-icon [img]="StarIcon" [size]="16" [class]="tier.earned ? 'star-filled text-amber-400' : 'text-slate-300'" />
                 <h3 class="text-xs font-semibold text-slate-700">{{ tier.label }}</h3>
-                @if (!tier.topologyPassed) {
-                  <span class="ml-auto text-[10px] text-slate-600">Topology not matched</span>
-                } @else if (tier.earned) {
+                @if (tier.earned) {
                   <span class="ml-auto text-[10px] font-semibold text-emerald-700">Earned</span>
                 }
               </div>
-              @if (tier.thresholds.length > 0) {
-                <div class="flex flex-col gap-1 pl-6">
-                  @for (threshold of tier.thresholds; track $index) {
-                    <div class="flex justify-between gap-2 text-[10px]" [class]="threshold.passed ? 'text-emerald-700' : 'text-rose-600'">
-                      <span>{{ metricLabel(threshold.condition.metric) }} {{ threshold.condition.operator }} {{ formatMetric(threshold.condition.metric, threshold.condition.value) }}</span>
-                      <span class="shrink-0">{{ formatMetric(threshold.condition.metric, threshold.actual) }}</span>
-                    </div>
-                  }
-                </div>
-              }
+              <div class="flex flex-col gap-1 pl-6">
+                @for (threshold of tier.thresholds; track $index) {
+                  <div class="flex justify-between gap-2 text-[10px]" [class]="threshold.passed ? 'text-emerald-700' : 'text-rose-600'">
+                    <span>{{ metricLabel(threshold.condition.metric) }} {{ threshold.condition.operator }} {{ formatMetric(threshold.condition.metric, threshold.condition.value) }}</span>
+                    <span class="shrink-0">{{ formatMetric(threshold.condition.metric, threshold.actual) }}</span>
+                  </div>
+                }
+              </div>
             </article>
           }
         </div>
@@ -215,7 +285,9 @@
           </button>
           @if (hasNextLevel()) {
             <button
-              class="flex-1 rounded-xl bg-slate-100 px-3 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-200"
+              class="flex-1 rounded-xl bg-slate-100 px-3 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-50"
+              [disabled]="!nextLevelUnlocked()"
+              [attr.title]="nextLevelUnlocked() ? null : 'Earn a star to unlock the next level'"
               (click)="onNextLevel()"
             >
               Next level

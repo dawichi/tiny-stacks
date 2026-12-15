@@ -1,7 +1,17 @@
 import { Component, computed, inject } from '@angular/core';
 import { Cloud, Database, Globe, LucideAngularModule, Mail, Server, Split, Trash2, X, Zap } from 'lucide-angular';
 import { GameStateService } from '../../core/game/game-state.service';
-import { getServiceConfig, ServiceType } from '../../core/game/service-types.config';
+import {
+    CACHE_SIZE_ORDER,
+    CACHE_SIZES,
+    type CacheSize,
+    cacheSizeOf,
+    getServiceConfig,
+    RATE_LIMIT_MAX,
+    RATE_LIMIT_MIN,
+    ServiceType,
+    serviceCostPerSecond,
+} from '../../core/game/service-types.config';
 import { DEFAULT_TRAFFIC, TickEngineService } from '../../core/game/tick-engine.service';
 
 @Component({
@@ -62,6 +72,18 @@ export class ServicePanelComponent {
         if (!cfg) return Globe;
         const iconName = cfg.icon as keyof typeof this.icons;
         return this.icons[iconName] || Globe;
+    });
+
+    protected readonly isCache = computed(() => this.service()?.type === ServiceType.CACHE);
+    protected readonly isGateway = computed(() => this.service()?.type === ServiceType.API_GATEWAY);
+    protected readonly cacheSizes = CACHE_SIZE_ORDER.map((size) => ({ size, ...CACHE_SIZES[size] }));
+    protected readonly rateLimitMin = RATE_LIMIT_MIN;
+    protected readonly rateLimitMax = RATE_LIMIT_MAX;
+    protected readonly cacheSize = computed(() => cacheSizeOf(this.service()?.settings));
+    protected readonly rateLimit = computed(() => this.service()?.settings?.rateLimit ?? 0);
+    protected readonly costPerSecond = computed(() => {
+        const s = this.service();
+        return s ? serviceCostPerSecond(s.type, s.settings) : 0;
     });
 
     protected readonly isOrigin = computed(() => this.service()?.type === ServiceType.ORIGIN);
@@ -150,6 +172,28 @@ export class ServicePanelComponent {
         const input = event.target;
         if (!service || !(input instanceof HTMLInputElement)) return;
         this.tickEngine.setOriginRps(service.id, Number(input.value));
+    }
+
+    protected onCacheSize(size: CacheSize): void {
+        const service = this.service();
+        if (!service) return;
+        this.gameState.updateServiceSettings(service.id, { ...service.settings, cacheSize: size });
+    }
+
+    protected onToggleRateLimit(event: Event): void {
+        const service = this.service();
+        const input = event.target;
+        if (!service || !(input instanceof HTMLInputElement)) return;
+        const { rateLimit: _previous, ...rest } = service.settings ?? {};
+        this.gameState.updateServiceSettings(service.id, input.checked ? { ...rest, rateLimit: 50 } : rest);
+    }
+
+    protected onRateLimitChange(event: Event): void {
+        const service = this.service();
+        const input = event.target;
+        if (!service || !(input instanceof HTMLInputElement)) return;
+        const value = Math.min(RATE_LIMIT_MAX, Math.max(RATE_LIMIT_MIN, Math.round(Number(input.value))));
+        this.gameState.updateServiceSettings(service.id, { ...service.settings, rateLimit: value });
     }
 
     protected onSpike(): void {

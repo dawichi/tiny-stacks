@@ -20,6 +20,18 @@ export const CHAPTERS: Chapter[] = [
     { number: 6, name: 'Launch' },
 ];
 
+/** Player-facing names for concepts (briefing "New:" badge) */
+export const CONCEPT_LABELS: Record<Concept, string> = {
+    cache: 'Cache',
+    'cache-sizing': 'Cache size and hit rate',
+    'scale-out': 'Scaling out',
+    'load-balancing': 'Load Balancer',
+    'async-writes': 'Message Queue and route rules',
+    'gateway-auth': 'API Gateway authentication',
+    'path-rules': 'Path rules',
+    'rate-limiting': 'Timeouts, retries and rate limiting',
+};
+
 /** The concept that first puts each placeable service type in the palette */
 export const SERVICE_CONCEPTS: Partial<Record<ServiceType, Concept>> = {
     [CACHE]: 'cache',

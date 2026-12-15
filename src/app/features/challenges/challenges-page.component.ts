@@ -2,6 +2,7 @@ import { Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ArrowLeft, Lock, LucideAngularModule, Star } from 'lucide-angular';
 import { ChallengeService } from '../../core/challenges/challenge.service';
+import { CHAPTERS } from '../../core/challenges/challenge-definitions';
 
 @Component({
     selector: 'app-challenges-page',
@@ -15,42 +16,55 @@ import { ChallengeService } from '../../core/challenges/challenge.service';
         </a>
         <div>
           <h1 class="text-3xl font-bold text-slate-800">Challenges</h1>
-          <p class="text-slate-600">Progressive puzzles to master DevOps architecture</p>
+          <p class="text-slate-600">Ten architecture puzzles. Meet the SLO, then do it within budget.</p>
         </div>
       </header>
 
-      <div class="max-w-4xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-        @for (level of levels(); track level.id) {
-          @if (level.unlocked) {
-            <a
-              [routerLink]="['/challenges', level.id]"
-              class="challenge-card unlocked"
-            >
-              <div class="flex items-center justify-between mb-3">
-                <span class="text-sm font-medium text-slate-700">{{ level.name }}</span>
-                <div class="flex gap-0.5">
-                  @for (i of [0, 1, 2]; track i) {
-                    <lucide-icon
-                      [img]="StarIcon"
-                      [size]="14"
-                      [class]="i < level.starsEarned ? 'star-filled text-amber-400' : 'text-slate-300'"
-                      aria-hidden="true"
-                    />
-                  }
-                  <span class="sr-only">{{ level.starsEarned }} of 3 stars earned</span>
-                </div>
-              </div>
-              <p class="text-sm text-slate-600">{{ level.description }}</p>
-            </a>
-          } @else {
-            <div class="challenge-card locked">
-              <div class="flex items-center justify-between mb-3">
-                <span class="text-sm font-medium text-slate-700">{{ level.name }}</span>
-                <lucide-icon [img]="LockIcon" [size]="16" class="text-slate-500" aria-hidden="true" />
-              </div>
-              <p class="text-sm text-slate-600">{{ level.description }}</p>
+      <div class="max-w-4xl mx-auto flex flex-col gap-8">
+        @for (chapter of chapters(); track chapter.number) {
+          <section [attr.aria-labelledby]="'chapter-' + chapter.number">
+            <h2 [id]="'chapter-' + chapter.number" class="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-600">
+              Chapter {{ chapter.number }} · {{ chapter.name }}
+            </h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              @for (level of chapter.levels; track level.id) {
+                @if (level.unlocked) {
+                  <a [routerLink]="['/challenges', level.id]" class="challenge-card unlocked">
+                    <div class="flex items-center justify-between mb-3">
+                      <span class="text-sm font-medium text-slate-700">{{ level.name }}</span>
+                      <div class="flex gap-0.5">
+                        @for (i of [0, 1, 2]; track i) {
+                          <lucide-icon
+                            [img]="StarIcon"
+                            [size]="14"
+                            [class]="i < level.starsEarned ? 'star-filled text-amber-400' : 'text-slate-300'"
+                            aria-hidden="true"
+                          />
+                        }
+                        <span class="sr-only">{{ level.starsEarned }} of 3 stars earned</span>
+                      </div>
+                    </div>
+                    <p class="text-sm text-slate-600">{{ level.description }}</p>
+                    <p class="mt-3 text-[11px] text-slate-600">
+                      SLO {{ level.slo }} ms · Budget \${{ level.budget }}
+                      @if (level.bestCost !== undefined) {
+                        · Best \${{ level.bestCost }}
+                      }
+                    </p>
+                  </a>
+                } @else {
+                  <div class="challenge-card locked">
+                    <div class="flex items-center justify-between mb-3">
+                      <span class="text-sm font-medium text-slate-700">{{ level.name }}</span>
+                      <lucide-icon [img]="LockIcon" [size]="16" class="text-slate-500" aria-hidden="true" />
+                      <span class="sr-only">Locked: earn a star on the previous level</span>
+                    </div>
+                    <p class="text-sm text-slate-600">{{ level.description }}</p>
+                  </div>
+                }
+              }
             </div>
-          }
+          </section>
         }
       </div>
     </main>
@@ -91,16 +105,27 @@ export class ChallengesPageComponent {
     protected readonly StarIcon = Star;
 
     // ── Computed ────────────────────────────────────────────────────────
-    protected readonly levels = computed(() => {
+    protected readonly chapters = computed(() => {
         const defs = this.challengeService.getDefinitions();
         const progress = this.challengeService.progress();
 
-        return defs.map((def) => ({
-            id: def.id,
-            name: def.name,
-            description: def.description,
-            unlocked: this.challengeService.isUnlocked(def.id),
-            starsEarned: progress[def.id]?.starsEarned ?? 0,
-        }));
+        return CHAPTERS.map((chapter) => ({
+            ...chapter,
+            levels: defs
+                .filter((def) => def.chapter === chapter.number)
+                .map((def) => {
+                    const entry = progress[def.id];
+                    return {
+                        id: def.id,
+                        name: def.name,
+                        description: def.description,
+                        slo: def.sloP95Ms,
+                        budget: def.budget,
+                        unlocked: this.challengeService.isUnlocked(def.id),
+                        starsEarned: entry?.starsEarned ?? 0,
+                        bestCost: entry?.bestCost === undefined ? undefined : Math.round(entry.bestCost),
+                    };
+                }),
+        })).filter((chapter) => chapter.levels.length > 0);
     });
 }

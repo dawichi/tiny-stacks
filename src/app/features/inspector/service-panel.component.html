@@ -61,6 +61,63 @@
       </div>
     }
 
+    @if (isCache()) {
+      <fieldset class="mb-3 rounded-lg bg-white/55 p-2.5">
+        <legend class="sr-only">Cache size</legend>
+        <div class="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600" aria-hidden="true">Size</div>
+        <div class="grid grid-cols-3 gap-1">
+          @for (option of cacheSizes; track option.size) {
+            <button
+              type="button"
+              class="rounded-md border px-1 py-1.5 text-center transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+              [class]="cacheSize() === option.size ? 'border-sky-400 bg-sky-50 text-sky-800' : 'border-slate-200 bg-white/60 text-slate-700 hover:bg-white'"
+              [attr.aria-pressed]="cacheSize() === option.size"
+              [disabled]="!editable()"
+              (click)="onCacheSize(option.size)"
+            >
+              <span class="block text-[11px] font-semibold">{{ option.label }}</span>
+              <span class="block text-[9px] text-slate-600">{{ option.capacity }} keys · ${{ option.costPerSecond }}/s</span>
+            </button>
+          }
+        </div>
+      </fieldset>
+    }
+
+    @if (isGateway()) {
+      <div class="mb-3 rounded-lg bg-white/55 p-2.5">
+        <label class="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600">
+          Rate limit
+          <input
+            type="checkbox"
+            class="accent-sky-500"
+            [checked]="rateLimit() > 0"
+            [disabled]="!editable()"
+            (change)="onToggleRateLimit($event)"
+          />
+        </label>
+        @if (rateLimit() > 0) {
+          <div class="mt-1.5 flex items-center justify-between">
+            <label for="gateway-rate-limit" class="text-[11px] text-slate-600">Max per second</label>
+            <span class="text-xs font-semibold text-slate-700">{{ rateLimit() }} req/s</span>
+          </div>
+          <input
+            id="gateway-rate-limit"
+            class="w-full accent-sky-500"
+            type="range"
+            [min]="rateLimitMin"
+            [max]="rateLimitMax"
+            step="5"
+            [value]="rateLimit()"
+            [disabled]="!editable()"
+            (change)="onRateLimitChange($event)"
+          />
+          <p class="text-[10px] leading-snug text-slate-600">Requests over the limit are rejected right away instead of piling up behind the Gateway.</p>
+        } @else {
+          <p class="mt-1 text-[10px] leading-snug text-slate-600">Off. Every request is let through.</p>
+        }
+      </div>
+    }
+
     <!-- Live stats (when simulation running + not Origin) -->
     @if (showLiveStats()) {
       <div class="mb-3">
@@ -111,7 +168,7 @@
             <div class="text-[9px] text-slate-600">Hit/Miss</div>
           </div>
           <div class="stat-card bg-white/50 rounded-md p-1.5 text-center">
-            <div class="text-xs font-semibold text-slate-700">{{ cacheStats()!.cachedResources }}</div>
+            <div class="text-xs font-semibold text-slate-700">{{ cacheStats()!.cachedResources }}/{{ cacheStats()!.capacity }}</div>
             <div class="text-[9px] text-slate-600">Cached</div>
           </div>
         </div>
@@ -122,7 +179,11 @@
     @if (!isOrigin()) {
       <div class="mb-3">
         <h4 class="text-[10px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Config</h4>
-        <div class="grid grid-cols-3 gap-1.5">
+        <div class="grid grid-cols-2 gap-1.5">
+          <div class="stat-card bg-white/50 rounded-md p-1.5 text-center">
+            <div class="text-xs font-semibold text-slate-700">${{ costPerSecond() }}/s</div>
+            <div class="text-[9px] text-slate-600">Cost</div>
+          </div>
           <div class="stat-card bg-white/50 rounded-md p-1.5 text-center">
             <div class="text-xs font-semibold text-slate-700">{{ config()!.baseProcessingTime }}ms</div>
             <div class="text-[9px] text-slate-600">Latency</div>

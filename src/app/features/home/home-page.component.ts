@@ -141,7 +141,7 @@ import { TutorialService } from '../../core/tutorial/tutorial.service';
           </div>
           <h2 class="text-xl font-semibold text-slate-800 mt-4">Challenges</h2>
           <p class="text-sm text-slate-600 mt-2 text-center leading-relaxed">
-            Progressive puzzles. Solve real DevOps problems. Earn stars.
+            Ten levels in six chapters. Meet the SLO, then do it within budget.
           </p>
         </a>
 
