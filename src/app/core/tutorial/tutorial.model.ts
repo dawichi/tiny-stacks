@@ -3,6 +3,8 @@ export interface TutorialStep {
     description: string;
     hint: string;
     realWorldNote?: string;
+    /** A reading step: the panel shows the star rules and the player confirms instead of editing the board */
+    scoring?: boolean;
 }
 
 export const TUTORIAL_STEPS: TutorialStep[] = [
@@ -39,5 +41,12 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
         hint: 'Click the cable to select it, then toggle methods in the Route Rule panel on the right.',
         realWorldNote:
             'API gateways and service meshes (nginx, Envoy, Kong) route requests by HTTP method the same way.',
+    },
+    {
+        title: 'How deploys are scored',
+        description:
+            'Challenges end with a deploy: scripted traffic against your board, scored with up to three stars. Each needs the one before.',
+        hint: 'P95 is the latency 95% of requests beat. The strip below shows it live for this board.',
+        scoring: true,
     },
 ];

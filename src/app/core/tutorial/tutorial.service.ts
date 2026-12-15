@@ -55,14 +55,25 @@ export class TutorialService {
         return methods.length === 1 && methods[0] === RequestMethod.GET;
     });
 
-    /** 0-indexed step the player is currently on (0-4). 5 = all complete. */
+    /** The player read how deploys are scored and confirmed */
+    private readonly scoringRead = signal(false);
+
+    /** Step 6: the board is built and the player confirmed the scoring step */
+    readonly step6 = computed(() => this.step5() && this.scoringRead());
+
+    /** 0-indexed step the player is currently on (0-5). 6 = all complete. */
     readonly currentStepIndex = computed(() => {
-        const done = [this.step1(), this.step2(), this.step3(), this.step4(), this.step5()];
+        const done = [this.step1(), this.step2(), this.step3(), this.step4(), this.step5(), this.step6()];
         const next = done.indexOf(false);
         return next < 0 ? done.length : next;
     });
 
-    readonly isComplete = computed(() => this.step5());
+    readonly isComplete = computed(() => this.step6());
+
+    /** Finish the scoring step (only once the board steps are done) */
+    confirmScoring(): void {
+        if (this.step5()) this.scoringRead.set(true);
+    }
 
     /** Resources the palette offers during the tutorial */
     readonly availableResources: { type: ServiceType; count: number }[] = [{ type: ServiceType.CACHE, count: 1 }];
@@ -71,8 +82,8 @@ export class TutorialService {
 
     /** Load the tutorial board: Origin, REST and Database are locked; cables stay editable */
     init(): void {
-        const origin = { id: createServiceId(), type: ServiceType.ORIGIN, gridX: 1, gridY: 6 };
-        const rest = { id: createServiceId(), type: ServiceType.REST_SERVICE, gridX: 5, gridY: 5 };
+        const origin = { id: createServiceId(), type: ServiceType.ORIGIN, gridX: 4, gridY: 6 };
+        const rest = { id: createServiceId(), type: ServiceType.REST_SERVICE, gridX: 7, gridY: 5 };
         const db = { id: createServiceId(), type: ServiceType.DATABASE, gridX: 14, gridY: 4 };
         const board: Board = {
             services: [origin, rest, db],
@@ -87,6 +98,7 @@ export class TutorialService {
         this._originId.set(origin.id);
         this._restId.set(rest.id);
         this._dbId.set(db.id);
+        this.scoringRead.set(false);
     }
 
     complete(): void {

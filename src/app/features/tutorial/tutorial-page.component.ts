@@ -1,6 +1,8 @@
+import { DecimalPipe } from '@angular/common';
 import { Component, computed, ElementRef, effect, inject, OnDestroy, OnInit, signal, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { ArrowLeft, CheckCircle, LucideAngularModule, Trophy } from 'lucide-angular';
+import { ArrowLeft, CheckCircle, LucideAngularModule, Star, Trophy } from 'lucide-angular';
+import { SLO_ERROR_RATE, WORKS_ERROR_RATE } from '../../core/challenges/challenge-conditions';
 import { TickEngineService } from '../../core/game/tick-engine.service';
 import { TutorialService } from '../../core/tutorial/tutorial.service';
 import { GameBoardComponent } from '../board/game-board.component';
@@ -13,6 +15,7 @@ import { ScreenGuardComponent } from '../screen-guard/screen-guard.component';
     standalone: true,
     imports: [
         RouterLink,
+        DecimalPipe,
         LucideAngularModule,
         GameBoardComponent,
         ServicePaletteComponent,
@@ -47,6 +50,15 @@ export class TutorialPageComponent implements OnInit, OnDestroy {
     protected readonly ArrowLeftIcon = ArrowLeft;
     protected readonly CheckCircleIcon = CheckCircle;
     protected readonly TrophyIcon = Trophy;
+    protected readonly StarIcon = Star;
+    protected readonly metrics = this.simulation.metrics;
+
+    /** The same three tiers every challenge uses; only the SLO and budget numbers change per level */
+    protected readonly starRules = [
+        { label: 'It works', rule: `under ${WORKS_ERROR_RATE}% errors` },
+        { label: 'Meets the SLO', rule: `under ${SLO_ERROR_RATE}%, P95 under target` },
+        { label: 'Within budget', rule: 'cost at most the budget' },
+    ];
 
     protected readonly showCelebration = signal(false);
     private readonly celebrationPrimaryAction = viewChild<ElementRef<HTMLButtonElement>>('celebrationPrimaryAction');

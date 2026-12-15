@@ -15,7 +15,7 @@ Reference for fixed-position panels, toasts, and overlays. Check this map before
 │              Inspector (service / connection panel)     │
 │              w-64 - all game screens                    │
 │                                                         │
-│  [LC] left-6 top-1/2        [BL] bottom-6 left-6        │
+│  [LT] top-28 left-6         [BL] bottom-6 left-6        │
 │  Tutorial step panel         Palette - all game screens │
 │  (Tutorial only)             w-auto                      │
 │                                                         │
@@ -33,7 +33,7 @@ Reference for fixed-position panels, toasts, and overlays. Check this map before
 | Inspector | `app-service-inspector` | `right-6 top-1/2 -translate-y-1/2` | 50 | w-64 (256px) | Tutorial, Sandbox, Challenges |
 | Sandbox live metrics | `sandbox-page.component.ts` | `top-28 left-6` | 40 | w-56 (224px) | Sandbox |
 | Settings button | `app-settings` via `app.ts` | `bottom-4 right-4` | 50 | 36px | All screens |
-| Tutorial step panel | `tutorial-page.component.html` | `left-6 top-1/2 -translate-y-1/2` | 50 | w-72 (288px) | Tutorial |
+| Tutorial step panel | `tutorial-page.component.html` | `top-28 left-6` | 50 | w-72 (288px) | Tutorial |
 | Challenges objectives | `challenge-page.component.html` | `top-6 left-6` | 50 | w-64 (256px) | Challenges |
 | Star toasts | `challenge-page.component.html` | `bottom-6 right-72` | 90 | dynamic | Challenges |
 | Tutorial celebration | `tutorial-page.component.html` | `inset-0` | 100 | full screen | Tutorial |
@@ -44,7 +44,7 @@ Reference for fixed-position panels, toasts, and overlays. Check this map before
 ## Placement rules
 
 - Top-left is shared by Challenge objectives at `top-6 left-6` and Sandbox metrics at `top-28 left-6`.
-- Left-center is reserved for the Tutorial step panel.
+- The Tutorial step panel sits at `top-28 left-6`, under the page header, so it never jumps as step heights change. The tutorial has no Sandbox HUD or challenge objectives, so the spot is free.
 - Top-right is free for transient content; avoid persistent panels there.
 - Right-center is reserved for the inspector.
 - Bottom-left is reserved for the service palette.
@@ -60,6 +60,8 @@ The challenge objectives panel and the palette both overlap the board's first co
 - The palette must start below row 6 (about 490px from the top). A five-service palette starts at about 518px.
 
 `e2e/layout.e2e.ts` enforces both on every level and in the Sandbox, so run `bun run e2e` after adding a requirement, a palette service, or a pre-placed service in columns 0 to 2.
+
+The tutorial step panel is wider (288px) and covers columns 0 to 3, so the tutorial board starts at column 4. `e2e/tutorial.e2e.ts` checks at every step that the panel clears the header, the palette, and every service. Step 6 (scoring) is the tallest; keep its copy short.
 
 ## z-index ladder
 

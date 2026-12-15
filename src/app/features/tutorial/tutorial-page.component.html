@@ -23,12 +23,14 @@
   <app-service-inspector />
   <app-screen-guard />
 
-  <!-- Step panel (fixed left, vertically centered, mirrors inspector on right) -->
-  <div class="fixed left-6 top-1/2 -translate-y-1/2 z-50 w-72">
+  <!-- Step panel (fixed left, top-anchored under the header so it never jumps between steps) -->
+  <div class="fixed left-6 top-28 z-50 w-72">
     @if (currentStep(); as step) {
       <div
         class="bg-white/80 backdrop-blur-md border border-white/50 rounded-2xl shadow-xl p-5"
         [class.step-in]="true"
+        role="region"
+        aria-label="Tutorial step"
         aria-live="polite"
         aria-atomic="true"
       >
@@ -63,14 +65,51 @@
           </p>
         </div>
 
+        @if (step.scoring) {
+          <ul class="mb-3 flex flex-col gap-1.5" aria-label="Star rules">
+            @for (star of starRules; track star.label) {
+              <li class="flex items-start gap-1.5 text-xs leading-snug text-slate-600">
+                <lucide-icon [img]="StarIcon" [size]="13" class="star-filled mt-0.5 shrink-0 text-amber-400" aria-hidden="true" />
+                <span><strong class="text-slate-700">{{ star.label }}:</strong> {{ star.rule }}</span>
+              </li>
+            }
+          </ul>
+        }
+
         <!-- Real-world note (optional) -->
         @if (step.realWorldNote) {
-          <div class="bg-blue-50/80 border border-blue-200/60 rounded-lg px-3 py-2">
+          <div class="bg-blue-50/80 border border-blue-200/60 rounded-lg px-3 py-2" [class.mb-3]="step.scoring">
             <p class="text-xs text-blue-700 leading-relaxed">
               <span class="font-semibold">In the real world: </span>{{ step.realWorldNote }}
             </p>
           </div>
         }
+
+        @if (step.scoring) {
+          <button
+            type="button"
+            class="w-full rounded-lg bg-blue-700 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-800"
+            (click)="tutorial.confirmScoring()"
+          >
+            Got it
+          </button>
+        }
+
+        <!-- Live readings of this board: what the stars are measured on -->
+        <dl class="mt-3 grid grid-cols-3 gap-1 border-t border-slate-200/70 pt-2.5 text-center" aria-label="Live metrics of this board">
+          <div>
+            <dt class="text-[10px] uppercase tracking-wider text-slate-500">P95</dt>
+            <dd class="text-xs font-semibold text-slate-800">{{ metrics().p95Latency | number: '1.0-0' }} ms</dd>
+          </div>
+          <div>
+            <dt class="text-[10px] uppercase tracking-wider text-slate-500">Errors</dt>
+            <dd class="text-xs font-semibold text-slate-800">{{ metrics().errorRate | number: '1.0-1' }}%</dd>
+          </div>
+          <div>
+            <dt class="text-[10px] uppercase tracking-wider text-slate-500">Cost</dt>
+            <dd class="text-xs font-semibold text-slate-800">${{ metrics().costPerSecond | number: '1.0-1' }}/s</dd>
+          </div>
+        </dl>
       </div>
     }
 
@@ -102,7 +141,8 @@
           You put a Cache in front of the Database: reads can be answered from memory, writes go straight to the Database.
         </p>
         <p class="text-slate-500 text-xs leading-relaxed mb-6">
-          Notice that reads still pick between both paths at random. Challenge 1 asks you to fix that, under real load.
+          Notice that reads still pick between both paths at random. Challenge 1 asks you to fix that under real load,
+          with a P95 target and a budget to meet.
         </p>
 
         <div class="flex flex-col gap-3">

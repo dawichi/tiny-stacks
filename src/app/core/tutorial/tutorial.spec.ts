@@ -174,11 +174,12 @@ describe('TutorialService:step detection', () => {
             connectCacheToDB();
         });
 
-        it('completes and marks isComplete when REST→Cache filter is GET only', () => {
+        it('completes and moves on to the scoring step when REST→Cache filter is GET only', () => {
             setGetOnlyOnRestToCache();
             expect(tutorial.step5()).toBe(true);
-            expect(tutorial.isComplete()).toBe(true);
+            expect(tutorial.isComplete()).toBe(false);
             expect(tutorial.currentStepIndex()).toBe(5);
+            expect(tutorial.steps[5]?.scoring).toBe(true);
         });
 
         it('does not complete with no filter set (all methods allowed by default)', () => {
@@ -239,7 +240,36 @@ describe('TutorialService:step detection', () => {
 
             setGetOnlyOnRestToCache();
             expect(tutorial.currentStepIndex()).toBe(5);
+
+            tutorial.confirmScoring();
+            expect(tutorial.currentStepIndex()).toBe(6);
             expect(tutorial.isComplete()).toBe(true);
+        });
+    });
+
+    // ── Step 6: how deploys are scored ───────────────────────────────────
+
+    describe('step 6:how deploys are scored', () => {
+        it('cannot be confirmed before the board steps are done', () => {
+            tutorial.confirmScoring();
+            removeOriginToDB();
+            placeCache();
+            connectRestToCache();
+            connectCacheToDB();
+            setGetOnlyOnRestToCache();
+            expect(tutorial.isComplete()).toBe(false);
+        });
+
+        it('starts unconfirmed again after a fresh init', () => {
+            removeOriginToDB();
+            placeCache();
+            connectRestToCache();
+            connectCacheToDB();
+            setGetOnlyOnRestToCache();
+            tutorial.confirmScoring();
+            expect(tutorial.isComplete()).toBe(true);
+            tutorial.init();
+            expect(tutorial.step6()).toBe(false);
         });
     });
 });
