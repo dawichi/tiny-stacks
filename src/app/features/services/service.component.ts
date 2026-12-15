@@ -19,7 +19,6 @@ import type { ServiceVisualState } from '../../core/game/tick-engine.service';
       role="group"
       [attr.aria-label]="serviceAccessibleLabel()"
       [class.cursor-not-allowed]="locked()"
-      [attr.aria-disabled]="locked()"
       [class.ring-2]="isSelected()"
       [class.ring-blue-500]="isSelected()"
       [class.ring-offset-2]="isSelected()"
@@ -57,7 +56,7 @@ import type { ServiceVisualState } from '../../core/game/tick-engine.service';
 
       @if (simulationRunning() && (runtimeVisual()?.isDown || runtimeVisual()?.isSlow)) {
         <span
-          class="absolute -top-2 left-1/2 -translate-x-1/2 rounded px-1 text-[8px] font-bold uppercase leading-[14px] text-white shadow-sm"
+          class="absolute top-1 left-1/2 -translate-x-1/2 rounded px-1 text-[8px] font-bold uppercase leading-[14px] text-white shadow-sm"
           [class.bg-red-600]="runtimeVisual()?.isDown"
           [class.bg-amber-600]="!runtimeVisual()?.isDown"
         >
