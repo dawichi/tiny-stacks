@@ -1,5 +1,5 @@
 import { computed, Injectable, signal } from '@angular/core';
-import { getServiceConfig, PortDirection, ServiceType } from './service-types.config';
+import { getServiceConfig, PortDirection, type ServiceSettings, ServiceType } from './service-types.config';
 import type { ConnectionFilter } from './sim-types';
 
 const MAX_UNDO_STACK = 50;
@@ -12,6 +12,8 @@ export interface PlacedService {
     type: ServiceType;
     gridX: number;
     gridY: number;
+    /** Player-tunable settings (Cache size, Gateway rate limit). Omitted: defaults. */
+    settings?: ServiceSettings;
 }
 
 /**
@@ -226,6 +228,18 @@ export class GameStateService {
     }
 
     /**
+     * Change a service's settings. Allowed on locked services too: they can't move, but they can be tuned.
+     */
+    updateServiceSettings(id: string, settings: ServiceSettings): void {
+        if (!this.editable()) return;
+        const current = this.services().find((s) => s.id === id);
+        if (!current) return;
+        if (JSON.stringify(current.settings ?? {}) === JSON.stringify(settings)) return;
+        this.pushSnapshot();
+        this.services.update((services) => services.map((s) => (s.id === id ? { ...s, settings } : s)));
+    }
+
+    /**
      * Add a connection between two ports
      */
     addConnection(source: PortRef, target: PortRef): Connection | null {
@@ -248,7 +262,11 @@ export class GameStateService {
         if (!this.editable()) return;
         const current = this.connections().find((c) => c.id === id);
         if (!current) return;
-        if (current.filter?.weight === filter.weight && sameMethods(current.filter?.methods ?? [], filter.methods))
+        if (
+            current.filter?.weight === filter.weight &&
+            sameMethods(current.filter?.methods ?? [], filter.methods) &&
+            sameMethods(current.filter?.resources ?? [], filter.resources ?? [])
+        )
             return;
         if (options.recordHistory ?? true) this.pushSnapshot();
         this.connections.update((conns) => conns.map((c) => (c.id === id ? { ...c, filter } : c)));

@@ -31,6 +31,9 @@ export const REQUEST_METHOD_COLORS: Record<RequestMethod, string> = {
     [RequestMethod.DELETE]: '#FFCBA4',
 };
 
+/** Bot requests are drawn in this color whatever their method */
+export const BOT_COLOR = '#94a3b8';
+
 /**
  * A simulated request flowing through the service graph.
  *
@@ -42,7 +45,28 @@ export interface SimRequest {
     id: string;
     kind: 'client' | 'async';
     method: RequestMethod;
+    /** Resource family, e.g. `products`: what path route rules match */
     resource: string;
+    /** Concrete key, e.g. `products/17`: what a Cache stores */
+    key: string;
+    /** Unauthenticated scraper traffic: a Gateway blocks it, and it never counts toward the player's metrics */
+    bot: boolean;
+    /** Needs a real answer: a Message Queue can't accept it (every GET, plus writes marked `sync`) */
+    sync: boolean;
+    /** Logical client request this attempt belongs to (retries share it) */
+    logicalId: string;
+    /** 0 for the first attempt, 1 for the first retry, ... */
+    attempt: number;
+    /** Latency the client already spent on earlier attempts and backoff (ms) */
+    priorLatency: number;
+    /** The client gave up on this attempt (timeout): it keeps using capacity but its outcome no longer counts */
+    abandoned: boolean;
+    /** Message Queue only: sim time the write was acknowledged (for write lag) */
+    acceptedAt: number;
+    /** Processing time drawn for the current service (ms) */
+    serviceTime: number;
+    /** Load Balancers that already retried this request on another target */
+    lbRetried: string[];
     status: 'traveling' | 'queued' | 'processing' | 'backlogged' | 'waiting' | 'completed' | 'failed';
     direction: 'forward' | 'response';
     currentServiceId: string;
@@ -75,8 +99,32 @@ export interface TrafficPhase {
  */
 export interface TrafficPattern {
     requestsPerSecond: number;
-    distribution: { method: RequestMethod; resource: string; weight: number }[];
+    distribution: TrafficEntry[];
     phases?: TrafficPhase[];
+    /** Client gives up on an attempt after this much accounted latency (ms). Omitted: never. */
+    timeoutMs?: number;
+    /** Attempts after the first one, made when an attempt fails or times out. Default 0. */
+    retries?: number;
+    /** Wait before retry n is `backoffMs * 2^(n-1)` (ms). Default 250. */
+    backoffMs?: number;
+}
+
+/**
+ * One kind of request an Origin sends.
+ * `keys` distinct keys are picked with Zipf popularity (`skew` 0 = uniform, about 1 = a few very popular keys).
+ */
+export interface TrafficEntry {
+    method: RequestMethod;
+    resource: string;
+    weight: number;
+    /** Distinct keys of this resource. Default 1. */
+    keys?: number;
+    /** Zipf exponent for key popularity. Default 1. */
+    skew?: number;
+    /** Scraper traffic (see `SimRequest.bot`) */
+    bot?: boolean;
+    /** A write that needs a confirmed result, e.g. a payment: a Message Queue can't accept it */
+    sync?: boolean;
 }
 
 /**
@@ -86,6 +134,8 @@ export interface SimOutage {
     serviceId: string;
     atMs: number;
     durationMs: number;
+    /** Omitted: the service is down. A number: the service stays up but processes this many times slower. */
+    slowdown?: number;
 }
 
 /**
@@ -112,6 +162,8 @@ export interface ServiceRuntimeState {
 export interface ConnectionFilter {
     methods: RequestMethod[]; // empty = all methods allowed
     weight: number; // 1-100, default 100
+    /** Path rule: resource families allowed on this connection. Empty or omitted = all. */
+    resources?: string[];
 }
 
 /**
@@ -120,7 +172,10 @@ export interface ConnectionFilter {
 export interface CacheStats {
     hitCount: number;
     missCount: number;
+    /** Fresh keys currently stored */
     cachedResources: number;
+    /** Keys this Cache can hold (its size) */
+    capacity: number;
 }
 
 /**
@@ -146,6 +201,10 @@ export interface SimMetrics {
     asyncRetries: number;
     /** Messages lost because a queue's backlog was full */
     asyncDropped: number;
+    /** Bot requests a Gateway blocked */
+    botsBlocked: number;
+    /** Requests a Gateway rejected because of its rate limit */
+    rateLimited: number;
 }
 
 /**
@@ -165,6 +224,12 @@ export interface RunSummary {
     cost: number;
     /** Requests the Database(s) processed */
     dbOperations: number;
+    /** Acknowledged writes that never reached the end of their path: dropped, or still queued when the run ended */
+    lostWrites: number;
+    /** 95th percentile time from a queue acknowledging a write to the write landing (ms) */
+    writeLagP95: number;
+    /** Bot requests a Gateway blocked */
+    botsBlocked: number;
 }
 
 /**

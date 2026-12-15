@@ -59,13 +59,54 @@ export interface ServiceTypeConfig {
     backlogSize?: number;
     /** Message Queue only: deliveries in flight downstream at once (consumer workers) */
     consumerConcurrency?: number;
+    /** Processing time varies per request around `baseProcessingTime` (seeded) */
+    variableProcessing?: boolean;
+}
+
+/** Cache sizes the player can pick: more entries cost more */
+export type CacheSize = 'small' | 'medium' | 'large';
+
+export const CACHE_SIZES: Record<CacheSize, { label: string; capacity: number; costPerSecond: number }> = {
+    small: { label: 'Small', capacity: 50, costPerSecond: 1 },
+    medium: { label: 'Medium', capacity: 200, costPerSecond: 2 },
+    large: { label: 'Large', capacity: 1000, costPerSecond: 4 },
+};
+
+export const CACHE_SIZE_ORDER: readonly CacheSize[] = ['small', 'medium', 'large'];
+
+export const DEFAULT_CACHE_SIZE: CacheSize = 'small';
+
+/** Gateway rate limit slider range (requests per second). 0 means no limit. */
+export const RATE_LIMIT_MIN = 5;
+export const RATE_LIMIT_MAX = 200;
+
+/** Per-service settings the player can change in the inspector */
+export interface ServiceSettings {
+    /** Cache only */
+    cacheSize?: CacheSize;
+    /** API Gateway only: requests per second it lets through. 0 or omitted: unlimited. */
+    rateLimit?: number;
+}
+
+export function isCacheSize(value: unknown): value is CacheSize {
+    return typeof value === 'string' && (CACHE_SIZE_ORDER as readonly string[]).includes(value);
+}
+
+export function cacheSizeOf(settings: ServiceSettings | undefined): CacheSize {
+    return settings?.cacheSize ?? DEFAULT_CACHE_SIZE;
+}
+
+/** Running cost per second of a placed service, including its settings */
+export function serviceCostPerSecond(type: ServiceType, settings?: ServiceSettings): number {
+    if (type === ServiceType.CACHE) return CACHE_SIZES[cacheSizeOf(settings)].costPerSecond;
+    return SERVICE_CONFIGS[type].costPerSecond;
 }
 
 /** Cost of every request a Database processes (on top of its running cost) */
 export const DB_OPERATION_COST = 0.1;
 
 /** Cached entries expire after this long (simulated ms) */
-export const CACHE_TTL_MS = 8000;
+export const CACHE_TTL_MS = 60000;
 
 /**
  * All service type configurations
@@ -89,7 +130,8 @@ export const SERVICE_CONFIGS: Record<ServiceType, ServiceTypeConfig> = {
     [ServiceType.API_GATEWAY]: {
         type: ServiceType.API_GATEWAY,
         name: 'API Gateway',
-        description: 'Single entry point in front of your services. Fast, high capacity routing.',
+        description:
+            'Single entry point in front of your services. Blocks unauthenticated bot traffic and can rate-limit requests.',
         gridWidth: 3,
         gridHeight: 2,
         color: '#88D8D8', // Soft Teal
@@ -120,6 +162,7 @@ export const SERVICE_CONFIGS: Record<ServiceType, ServiceTypeConfig> = {
         maxConcurrency: 2,
         queueSize: 20,
         costPerSecond: 2,
+        variableProcessing: true,
     },
 
     [ServiceType.DATABASE]: {
@@ -135,13 +178,14 @@ export const SERVICE_CONFIGS: Record<ServiceType, ServiceTypeConfig> = {
         maxConcurrency: 2,
         queueSize: 20,
         costPerSecond: 4,
+        variableProcessing: true,
     },
 
     [ServiceType.CACHE]: {
         type: ServiceType.CACHE,
         name: 'Cache',
         description:
-            'Fast in-memory reads. A miss fetches from downstream; entries expire after a few seconds and writes evict them.',
+            'Fast in-memory reads. A miss fetches from downstream. Holds a limited number of keys (pick a size); writes and a one-minute expiry evict entries.',
         gridWidth: 2,
         gridHeight: 1,
         color: '#A8E6CF', // Mint
@@ -160,7 +204,7 @@ export const SERVICE_CONFIGS: Record<ServiceType, ServiceTypeConfig> = {
         type: ServiceType.MESSAGE_QUEUE,
         name: 'Message Queue',
         description:
-            'Acknowledges writes instantly and delivers them downstream at a steady pace. Reads must wait for a reply.',
+            'Acknowledges writes instantly and delivers them downstream at a steady pace. Reads and writes that need a confirmed result (like payments) fail here.',
         gridWidth: 2,
         gridHeight: 3,
         color: '#FFCBA4', // Peach
@@ -180,7 +224,8 @@ export const SERVICE_CONFIGS: Record<ServiceType, ServiceTypeConfig> = {
     [ServiceType.LOAD_BALANCER]: {
         type: ServiceType.LOAD_BALANCER,
         name: 'Load Balancer',
-        description: 'Sends each request to the least busy healthy target. Skips services that are down.',
+        description:
+            'Sends each request to the least busy target. When a target fails, it retries the request on another one and stops using the failed target for a while.',
         gridWidth: 2,
         gridHeight: 2,
         color: '#FFE5A0', // Soft Gold

@@ -8,9 +8,15 @@ import {
     isServiceType,
     type PlacedService,
 } from '../game/game-state.service';
-import { ServiceType } from '../game/service-types.config';
+import {
+    isCacheSize,
+    RATE_LIMIT_MAX,
+    RATE_LIMIT_MIN,
+    type ServiceSettings,
+    ServiceType,
+} from '../game/service-types.config';
 import { RequestMethod } from '../game/sim-types';
-import { SANDBOX_STATE_VERSION, type SandboxState } from './storage.service';
+import { CHALLENGE_PROGRESS_VERSION, SANDBOX_STATE_VERSION, type SandboxState } from './storage.service';
 
 /**
  * Validation for data read back from localStorage. Anything that doesn't match the current
@@ -20,8 +26,22 @@ import { SANDBOX_STATE_VERSION, type SandboxState } from './storage.service';
 
 const METHODS = Object.values(RequestMethod) as string[];
 
+const RESOURCE_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Keep only settings that apply to this service type and hold valid values */
+export function sanitizeSettings(type: ServiceType, raw: unknown): ServiceSettings | undefined {
+    if (!isRecord(raw)) return undefined;
+    const settings: ServiceSettings = {};
+    if (type === ServiceType.CACHE && isCacheSize(raw['cacheSize'])) settings.cacheSize = raw['cacheSize'];
+    const rate = raw['rateLimit'];
+    if (type === ServiceType.API_GATEWAY && typeof rate === 'number' && Number.isFinite(rate) && rate > 0) {
+        settings.rateLimit = Math.min(RATE_LIMIT_MAX, Math.max(RATE_LIMIT_MIN, Math.round(rate)));
+    }
+    return Object.keys(settings).length > 0 ? settings : undefined;
 }
 
 /** Rebuild a board keeping only services and connections that are valid under the current rules */
@@ -34,7 +54,8 @@ export function sanitizeBoard(raw: { services?: unknown; connections?: unknown }
         if (typeof gridX !== 'number' || typeof gridY !== 'number') continue;
         if (services.some((s) => s.id === id)) continue;
         if (!canPlaceOnBoard(services, GRID_CONFIG, type, gridX, gridY)) continue;
-        services.push({ id, type, gridX, gridY });
+        const settings = sanitizeSettings(type, item['settings']);
+        services.push({ id, type, gridX, gridY, ...(settings ? { settings } : {}) });
     }
 
     const connections: Connection[] = [];
@@ -72,7 +93,15 @@ export function sanitizeBoard(raw: { services?: unknown; connections?: unknown }
                 typeof filter['weight'] === 'number' && Number.isFinite(filter['weight'])
                     ? Math.min(100, Math.max(1, filter['weight']))
                     : 100;
-            conn.filter = { methods: [...new Set(methods)], weight };
+            const rawResources = Array.isArray(filter['resources']) ? filter['resources'] : [];
+            const resources = rawResources.filter(
+                (r): r is string => typeof r === 'string' && RESOURCE_PATTERN.test(r),
+            );
+            conn.filter = {
+                methods: [...new Set(methods)],
+                weight,
+                ...(resources.length > 0 ? { resources: [...new Set(resources)] } : {}),
+            };
         }
         connections.push(conn);
     }
@@ -86,7 +115,8 @@ export function sanitizeBoard(raw: { services?: unknown; connections?: unknown }
 export function sanitizeSandboxState(raw: unknown): SandboxState | null {
     if (!isRecord(raw)) return null;
     const version = raw['version'] ?? 0;
-    if (version !== 0 && version !== SANDBOX_STATE_VERSION) return null;
+    // Versions 0 and 1 had no service settings or path rules; their boards load unchanged.
+    if (version !== 0 && version !== 1 && version !== SANDBOX_STATE_VERSION) return null;
 
     const board = sanitizeBoard(raw);
     const originRps: Record<string, number> = {};
@@ -103,12 +133,15 @@ export function sanitizeSandboxState(raw: unknown): SandboxState | null {
     return { version: SANDBOX_STATE_VERSION, ...board, originRps };
 }
 
-/** Parse persisted challenge progress, clamping star counts and dropping malformed entries */
+/**
+ * Parse persisted challenge progress, clamping star counts and dropping malformed entries.
+ * Only the current version is kept: v1 stars measured a different scoring model (ADR 0001).
+ */
 export function sanitizeProgress(raw: unknown): ChallengeProgress {
     const progress: ChallengeProgress = {};
-    if (!isRecord(raw)) return progress;
+    if (!isRecord(raw) || raw['version'] !== CHALLENGE_PROGRESS_VERSION || !isRecord(raw['levels'])) return progress;
 
-    for (const [id, value] of Object.entries(raw)) {
+    for (const [id, value] of Object.entries(raw['levels'])) {
         if (
             id.trim().length === 0 ||
             !isRecord(value) ||

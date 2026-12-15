@@ -1,6 +1,6 @@
 import { ServiceType } from '../game/service-types.config';
 import { RequestMethod } from '../game/sim-types';
-import { SANDBOX_STATE_VERSION } from './storage.service';
+import { CHALLENGE_PROGRESS_VERSION, SANDBOX_STATE_VERSION } from './storage.service';
 import { sanitizeBoard, sanitizeProgress, sanitizeSandboxState } from './storage-schema';
 
 const origin = { id: 'origin-1', type: ServiceType.ORIGIN, gridX: 0, gridY: 0 };
@@ -70,6 +70,30 @@ describe('sanitizeBoard', () => {
         expect(board.connections[0]?.filter?.weight).toBe(100);
         expect(sanitizeBoard({ services: {}, connections: 'invalid' })).toEqual({ services: [], connections: [] });
     });
+
+    it('keeps settings that apply to the service type and valid path rules', () => {
+        const cache = { id: 'cache-1', type: ServiceType.CACHE, gridX: 8, gridY: 0 };
+        const gateway = { id: 'gw-1', type: ServiceType.API_GATEWAY, gridX: 12, gridY: 0 };
+        const board = sanitizeBoard({
+            services: [
+                origin,
+                { ...rest, settings: { cacheSize: 'large' } },
+                { ...cache, settings: { cacheSize: 'huge' } },
+                { ...gateway, settings: { rateLimit: 9999, cacheSize: 'large' } },
+            ],
+            connections: [
+                {
+                    id: 'paths',
+                    source: { serviceId: origin.id, portIndex: 0 },
+                    target: { serviceId: rest.id, portIndex: 0 },
+                    filter: { methods: [], weight: 100, resources: ['orders', 'orders', 'Bad Path', 7] },
+                },
+            ],
+        });
+
+        expect(board.services.map((s) => s.settings)).toEqual([undefined, undefined, undefined, { rateLimit: 200 }]);
+        expect(board.connections[0]?.filter).toEqual({ methods: [], weight: 100, resources: ['orders'] });
+    });
 });
 
 describe('sanitizeSandboxState', () => {
@@ -102,12 +126,15 @@ describe('sanitizeProgress', () => {
     it('clamps star counts and discards malformed or non-finite progress fields', () => {
         expect(
             sanitizeProgress({
-                tooManyStars: { starsEarned: 7, bestP95: 120, bestErrorRate: Number.NaN },
-                negativeStars: { starsEarned: -2, bestCost: -10 },
-                infiniteStars: { starsEarned: Number.POSITIVE_INFINITY },
-                malformed: { starsEarned: '3' },
-                '': { starsEarned: 2 },
-                invalid: null,
+                version: CHALLENGE_PROGRESS_VERSION,
+                levels: {
+                    tooManyStars: { starsEarned: 7, bestP95: 120, bestErrorRate: Number.NaN },
+                    negativeStars: { starsEarned: -2, bestCost: -10 },
+                    infiniteStars: { starsEarned: Number.POSITIVE_INFINITY },
+                    malformed: { starsEarned: '3' },
+                    '': { starsEarned: 2 },
+                    invalid: null,
+                },
             }),
         ).toEqual({
             tooManyStars: { starsEarned: 3, bestP95: 120 },
@@ -118,5 +145,10 @@ describe('sanitizeProgress', () => {
     it('returns empty progress for malformed roots', () => {
         expect(sanitizeProgress(null)).toEqual({});
         expect(sanitizeProgress(['not', 'a', 'record'])).toEqual({});
+    });
+
+    it('discards progress saved by the previous scoring model', () => {
+        expect(sanitizeProgress({ 'level-1': { starsEarned: 3 } })).toEqual({});
+        expect(sanitizeProgress({ version: 1, levels: { 'level-1': { starsEarned: 3 } } })).toEqual({});
     });
 });

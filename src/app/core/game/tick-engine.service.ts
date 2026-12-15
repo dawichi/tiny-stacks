@@ -25,6 +25,8 @@ const EMPTY_METRICS: SimMetrics = {
     asyncPending: 0,
     asyncRetries: 0,
     asyncDropped: 0,
+    botsBlocked: 0,
+    rateLimited: 0,
 };
 
 /**

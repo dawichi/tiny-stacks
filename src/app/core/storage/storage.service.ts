@@ -12,7 +12,16 @@ export enum StorageKeys {
 }
 
 /** Current version of the persisted sandbox board. Bump when the shape changes. */
-export const SANDBOX_STATE_VERSION = 1;
+export const SANDBOX_STATE_VERSION = 2;
+
+/** Current version of persisted challenge progress. Older versions are discarded on load. */
+export const CHALLENGE_PROGRESS_VERSION = 2;
+
+/** Persisted challenge progress */
+export interface StoredChallengeProgress {
+    version: number;
+    levels: ChallengeProgress;
+}
 
 /** Persisted sandbox board */
 export interface SandboxState {
@@ -28,7 +37,7 @@ export interface SandboxState {
 // -----------------------------------------------------
 type StorageSchema = {
     [StorageKeys.GAME_STATE]: SandboxState;
-    [StorageKeys.CHALLENGE_PROGRESS]: ChallengeProgress;
+    [StorageKeys.CHALLENGE_PROGRESS]: StoredChallengeProgress;
     [StorageKeys.TUTORIAL_COMPLETE]: true;
 };
 

@@ -3,7 +3,7 @@ import { GameStateService } from '../game/game-state.service';
 import { seedFromString } from '../game/sim-random';
 import type { SimOutage } from '../game/sim-types';
 import { TickEngineService } from '../game/tick-engine.service';
-import { StorageKeys, StorageService } from '../storage/storage.service';
+import { CHALLENGE_PROGRESS_VERSION, StorageKeys, StorageService } from '../storage/storage.service';
 import { sanitizeProgress } from '../storage/storage-schema';
 import type { ChallengeDefinition, ChallengeProgress, ChallengeProgressEntry, DeployResult } from './challenge.model';
 import { CHALLENGE_DEFINITIONS } from './challenge-definitions';
@@ -152,7 +152,7 @@ export class ChallengeService {
         }
         const updated: ChallengeProgress = { ...current, [id]: entry };
         this.progress.set(updated);
-        this.storage.setItem(StorageKeys.CHALLENGE_PROGRESS, updated);
+        this.storage.setItem(StorageKeys.CHALLENGE_PROGRESS, { version: CHALLENGE_PROGRESS_VERSION, levels: updated });
     }
 
     private detachTick(): void {

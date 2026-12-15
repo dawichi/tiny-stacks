@@ -27,6 +27,8 @@ export class MetricsCollector {
 
     asyncRetries = 0;
     asyncDropped = 0;
+    botsBlocked = 0;
+    rateLimited = 0;
 
     reset(): void {
         this.completed = 0;
@@ -37,6 +39,8 @@ export class MetricsCollector {
         this.costSamples = [];
         this.asyncRetries = 0;
         this.asyncDropped = 0;
+        this.botsBlocked = 0;
+        this.rateLimited = 0;
     }
 
     recordCompletion(now: number, latency: number): void {
@@ -80,6 +84,8 @@ export class MetricsCollector {
             asyncPending,
             asyncRetries: this.asyncRetries,
             asyncDropped: this.asyncDropped,
+            botsBlocked: this.botsBlocked,
+            rateLimited: this.rateLimited,
         };
     }
 }
@@ -92,7 +98,15 @@ export class RunCollector {
     failed = 0;
     cost = 0;
     dbOperations = 0;
+    lostWrites = 0;
+    botsBlocked = 0;
     private latencies: number[] = [];
+    private writeLags: number[] = [];
+
+    /** A queued write reached the end of its path `lagMs` after the queue acknowledged it */
+    recordWriteLanded(lagMs: number): void {
+        this.writeLags.push(lagMs);
+    }
 
     recordCompletion(latency: number): void {
         this.completed++;
@@ -115,6 +129,9 @@ export class RunCollector {
             throughput: durationMs > 0 ? this.completed / (durationMs / 1000) : 0,
             cost: this.cost,
             dbOperations: this.dbOperations,
+            lostWrites: this.lostWrites,
+            writeLagP95: percentile(this.writeLags, 95),
+            botsBlocked: this.botsBlocked,
         };
     }
 }

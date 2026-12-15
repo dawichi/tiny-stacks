@@ -1,10 +1,18 @@
 import type { Board, Connection, PlacedService } from './game-state.service';
-import { CACHE_TTL_MS, DB_OPERATION_COST, getServiceConfig, ServiceType } from './service-types.config';
+import {
+    CACHE_SIZES,
+    CACHE_TTL_MS,
+    cacheSizeOf,
+    DB_OPERATION_COST,
+    getServiceConfig,
+    ServiceType,
+    serviceCostPerSecond,
+} from './service-types.config';
 import { MetricsCollector, RunCollector } from './sim-metrics';
 import { createRandom } from './sim-random';
 import {
+    BOT_COLOR,
     type CacheStats,
-    isWrite,
     REQUEST_METHOD_COLORS,
     RequestMethod,
     type RunState,
@@ -13,6 +21,7 @@ import {
     type SimMetrics,
     type SimOutage,
     type SimRequest,
+    type TrafficEntry,
     type TrafficPattern,
 } from './sim-types';
 
@@ -24,14 +33,29 @@ export const HOP_MS = 250;
 /** Network latency accounted per hop (what the metrics see, independent of the animation) */
 export const NETWORK_LATENCY_MS = 5;
 
-/** After a run's traffic stops, in-flight requests get this long to finish before they count as timeouts */
-export const RUN_DRAIN_MS = 5000;
+/**
+ * After a run's traffic stops, in-flight client requests, pending retries and queued writes get this long
+ * to finish. Client requests still open then count as failures; queued writes count as lost.
+ */
+export const RUN_DRAIN_MS = 10000;
 
 /** Run length when no Origin defines traffic phases */
 const DEFAULT_RUN_MS = 20000;
 
 /** A cache stops waiting for an in-flight fetch after this long and fetches again */
 const CACHE_FILL_TIMEOUT_MS = 2000;
+
+/** A Load Balancer stops sending to a target that failed a request for this long, then tries it again */
+export const LB_EJECT_MS = 2000;
+
+/** Default wait before the first client retry (doubles for each later retry) */
+const DEFAULT_BACKOFF_MS = 250;
+
+/** Processing-time variation is capped at this multiple of the base time */
+const MAX_PROCESSING_FACTOR = 4;
+
+/** Gateway rate limit: the burst it absorbs, as a fraction of one second of its limit */
+const RATE_LIMIT_BURST = 0.25;
 
 const FAILED_POP_MS = 500;
 const RECENT_FAILURE_MS = 1000;
@@ -45,11 +69,11 @@ export const SPIKE_MS = 5000;
 export const DEFAULT_TRAFFIC: TrafficPattern = {
     requestsPerSecond: 10,
     distribution: [
-        { method: RequestMethod.GET, resource: 'users', weight: 40 },
-        { method: RequestMethod.GET, resource: 'products', weight: 30 },
-        { method: RequestMethod.POST, resource: 'users', weight: 15 },
-        { method: RequestMethod.DELETE, resource: 'products', weight: 10 },
-        { method: RequestMethod.PUT, resource: 'users', weight: 5 },
+        { method: RequestMethod.GET, resource: 'users', weight: 40, keys: 20 },
+        { method: RequestMethod.GET, resource: 'products', weight: 30, keys: 30 },
+        { method: RequestMethod.POST, resource: 'users', weight: 15, keys: 20 },
+        { method: RequestMethod.DELETE, resource: 'products', weight: 10, keys: 30 },
+        { method: RequestMethod.PUT, resource: 'users', weight: 5, keys: 20 },
     ],
 };
 
@@ -79,6 +103,8 @@ export interface ServiceVisualState {
     processingRatio: number;
     isOverloaded: boolean;
     isDown: boolean;
+    /** A scripted slowdown is in effect */
+    isSlow: boolean;
     queueCount: number;
     processingCount: number;
     queueCapacity: number;
@@ -98,6 +124,8 @@ interface StepContext {
     outgoing: Map<string, Connection[]>;
     /** Forward requests currently traveling towards each service (load balancer input) */
     inTransit: Map<string, number>;
+    /** Sources of the connections into each service, built on first use */
+    upstream: Map<string, string[]> | null;
 }
 
 interface ActiveRun {
@@ -109,9 +137,18 @@ interface ActiveRun {
     summary: RunSummary | null;
 }
 
-function accepts(conn: Connection, method: RequestMethod): boolean {
+/** A client retry waiting for its backoff to pass */
+interface PendingRetry {
+    at: number;
+    originId: string;
+    template: SimRequest;
+}
+
+function accepts(conn: Connection, req: SimRequest): boolean {
     const methods = conn.filter?.methods ?? [];
-    return methods.length === 0 || methods.includes(method);
+    if (methods.length > 0 && !methods.includes(req.method)) return false;
+    const resources = conn.filter?.resources ?? [];
+    return resources.length === 0 || resources.includes(req.resource);
 }
 
 function weightOf(conn: Connection): number {
@@ -130,12 +167,19 @@ export class Simulation {
     private now = 0;
     private requests: SimRequest[] = [];
     private readonly runtime = new Map<string, ServiceRuntimeState>();
+    /** Per cache: key -> time stored. Map order is recency order (oldest first) for LRU eviction. */
     private readonly cacheEntries = new Map<string, Map<string, number>>();
     private readonly cacheStats = new Map<string, { hits: number; misses: number }>();
-    /** Per cache: resources being fetched from downstream right now, and when the fetch started */
+    /** Per cache: keys being fetched from downstream right now, and when the fetch started */
     private readonly cacheFills = new Map<string, Map<string, number>>();
+    /** Per Load Balancer: target id -> time until which it is ejected */
+    private readonly ejections = new Map<string, Map<string, number>>();
+    /** Per Gateway: rate-limit tokens available */
+    private readonly rateTokens = new Map<string, number>();
     private readonly spawnAccumulators = new Map<string, number>();
     private readonly spikes = new Map<string, number>();
+    private readonly zipfTables = new Map<string, number[]>();
+    private pendingRetries: PendingRetry[] = [];
     private traffic: ReadonlyMap<string, TrafficPattern> = new Map();
     private failedPops: FailedPacket[] = [];
     private readonly metricsCollector = new MetricsCollector();
@@ -178,8 +222,11 @@ export class Simulation {
         this.cacheEntries.clear();
         this.cacheStats.clear();
         this.cacheFills.clear();
+        this.ejections.clear();
+        this.rateTokens.clear();
         this.spawnAccumulators.clear();
         this.spikes.clear();
+        this.pendingRetries = [];
         this.failedPops = [];
         this.metricsCollector.reset();
         this.run = null;
@@ -224,8 +271,8 @@ export class Simulation {
         let client = 0;
         let async = 0;
         for (const req of this.requests) {
-            if (req.kind === 'client') client++;
-            else async++;
+            if (req.kind === 'async') async++;
+            else if (!req.bot && !req.abandoned) client++;
         }
         return this.metricsCollector.snapshot(client, async);
     }
@@ -238,7 +285,7 @@ export class Simulation {
                 id: req.id,
                 connectionId: req.connectionId,
                 progress: Math.min(1, req.travelProgress),
-                color: REQUEST_METHOD_COLORS[req.method],
+                color: req.bot ? BOT_COLOR : REQUEST_METHOD_COLORS[req.method],
                 direction: req.direction,
                 async: req.kind === 'async',
             });
@@ -280,6 +327,7 @@ export class Simulation {
                 processingRatio: config.maxConcurrency > 0 ? state.processing.length / config.maxConcurrency : 0,
                 isOverloaded: Math.max(queueRatio, backlogRatio) > OVERLOAD_RATIO || recentFailure,
                 isDown: this.isDown(svc.id),
+                isSlow: this.slowdownOf(svc.id) > 1,
                 queueCount: state.queue.length,
                 processingCount: state.processing.length,
                 queueCapacity: config.queueSize,
@@ -297,6 +345,7 @@ export class Simulation {
                     hitCount: stats.hits,
                     missCount: stats.misses,
                     cachedResources: this.freshEntries(svc.id),
+                    capacity: CACHE_SIZES[cacheSizeOf(svc.settings)].capacity,
                 };
             }
 
@@ -315,11 +364,14 @@ export class Simulation {
         this.syncRuntime(ctx);
         this.dropOrphans(ctx);
         this.applyOutages(ctx);
+        this.refillRateLimits(ctx, dt);
         this.spawn(ctx, dt);
+        this.spawnRetries(ctx);
         this.advanceTravel(dt);
         this.deliverArrivals(ctx);
         this.processServices(ctx, dt);
         this.dispatchBacklogs(ctx);
+        this.checkTimeouts();
         this.accrueInfrastructureCost(ctx, dt);
         this.removeFinished();
         this.decayPops(dt);
@@ -346,7 +398,7 @@ export class Simulation {
             if (target) inTransit.set(target, (inTransit.get(target) ?? 0) + 1);
         }
 
-        return { services, connections, outgoing, inTransit };
+        return { services, connections, outgoing, inTransit, upstream: null };
     }
 
     /** Create runtime state for new services and forget removed ones */
@@ -370,6 +422,8 @@ export class Simulation {
             this.cacheEntries.delete(id);
             this.cacheStats.delete(id);
             this.cacheFills.delete(id);
+            this.ejections.delete(id);
+            this.rateTokens.delete(id);
             this.spawnAccumulators.delete(id);
             this.spikes.delete(id);
         }
@@ -401,12 +455,25 @@ export class Simulation {
         }
     }
 
+    private refillRateLimits(ctx: StepContext, dt: number): void {
+        for (const svc of ctx.services.values()) {
+            if (svc.type !== ServiceType.API_GATEWAY) continue;
+            const limit = svc.settings?.rateLimit ?? 0;
+            if (limit <= 0) {
+                this.rateTokens.delete(svc.id);
+                continue;
+            }
+            const burst = Math.max(1, limit * RATE_LIMIT_BURST);
+            const tokens = this.rateTokens.get(svc.id) ?? burst;
+            this.rateTokens.set(svc.id, Math.min(burst, tokens + (limit * dt) / 1000));
+        }
+    }
+
     // ── Spawning ─────────────────────────────────────────────────────
 
     private spawn(ctx: StepContext, dt: number): void {
         for (const origin of ctx.services.values()) {
             if (origin.type !== ServiceType.ORIGIN) continue;
-            const outgoing = ctx.outgoing.get(origin.id) ?? [];
             const rps = this.currentRps(origin.id);
             if (rps <= 0) {
                 this.spawnAccumulators.set(origin.id, 0);
@@ -418,18 +485,42 @@ export class Simulation {
             let accumulated = (this.spawnAccumulators.get(origin.id) ?? 0) + dt;
             while (accumulated >= msPerRequest) {
                 accumulated -= msPerRequest;
-                const { method, resource } = this.pickFromDistribution(pattern);
-                const req = this.createRequest('client', method, resource, origin.id);
-                this.requests.push(req);
-                if (outgoing.length === 0) {
-                    this.fail(req, origin.id, false);
-                } else {
-                    const conn = this.pickConnection(origin, outgoing, method, ctx);
-                    if (conn) this.send(req, conn, ctx);
-                    else this.fail(req, origin.id, false);
-                }
+                const entry = this.pickFromDistribution(pattern);
+                const req = this.createRequest('client', entry.method, entry.resource, origin.id);
+                req.key = `${entry.resource}/${this.pickKey(entry)}`;
+                req.bot = entry.bot ?? false;
+                req.sync = entry.method === RequestMethod.GET || (entry.sync ?? false);
+                this.issue(req, origin, ctx);
             }
             this.spawnAccumulators.set(origin.id, accumulated);
+        }
+    }
+
+    /** Send a client attempt from its Origin */
+    private issue(req: SimRequest, origin: PlacedService, ctx: StepContext): void {
+        this.requests.push(req);
+        const conn = this.pickConnection(origin, ctx.outgoing.get(origin.id) ?? [], req, ctx);
+        if (conn) this.send(req, conn, ctx);
+        else this.fail(req, origin.id, false);
+    }
+
+    private spawnRetries(ctx: StepContext): void {
+        if (this.pendingRetries.length === 0) return;
+        const due = this.pendingRetries.filter((r) => r.at <= this.now);
+        if (due.length === 0) return;
+        this.pendingRetries = this.pendingRetries.filter((r) => r.at > this.now);
+        for (const retry of due) {
+            const origin = ctx.services.get(retry.originId);
+            if (!origin) continue;
+            const t = retry.template;
+            const req = this.createRequest('client', t.method, t.resource, origin.id);
+            req.key = t.key;
+            req.bot = t.bot;
+            req.sync = t.sync;
+            req.logicalId = t.logicalId;
+            req.attempt = t.attempt;
+            req.priorLatency = t.priorLatency;
+            this.issue(req, origin, ctx);
         }
     }
 
@@ -451,7 +542,7 @@ export class Simulation {
         return pattern.requestsPerSecond * factor;
     }
 
-    private pickFromDistribution(pattern: TrafficPattern): { method: RequestMethod; resource: string } {
+    private pickFromDistribution(pattern: TrafficPattern): TrafficEntry {
         const total = pattern.distribution.reduce((sum, d) => sum + d.weight, 0);
         let roll = this.random() * total;
         for (const entry of pattern.distribution) {
@@ -463,17 +554,56 @@ export class Simulation {
         return fallback;
     }
 
+    /** Key number (1-based) with Zipf popularity: key k is picked with weight 1 / k^skew */
+    private pickKey(entry: TrafficEntry): number {
+        const keys = Math.max(1, Math.floor(entry.keys ?? 1));
+        if (keys === 1) return 1;
+        const skew = Math.max(0, entry.skew ?? 1);
+        const tableId = `${keys}|${skew}`;
+        let cdf = this.zipfTables.get(tableId);
+        if (!cdf) {
+            cdf = [];
+            let sum = 0;
+            for (let k = 1; k <= keys; k++) {
+                sum += 1 / k ** skew;
+                cdf.push(sum);
+            }
+            for (let i = 0; i < cdf.length; i++) cdf[i] = (cdf[i] ?? 0) / sum;
+            this.zipfTables.set(tableId, cdf);
+        }
+        const roll = this.random();
+        let lo = 0;
+        let hi = cdf.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if ((cdf[mid] ?? 1) < roll) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo + 1;
+    }
+
     private createRequest(
         kind: SimRequest['kind'],
         method: RequestMethod,
         resource: string,
         serviceId: string,
     ): SimRequest {
+        const id = `req_${this.requestCounter++}`;
         return {
-            id: `req_${this.requestCounter++}`,
+            id,
             kind,
             method,
             resource,
+            key: resource,
+            bot: false,
+            sync: method === RequestMethod.GET,
+            logicalId: id,
+            attempt: 0,
+            priorLatency: 0,
+            abandoned: false,
+            acceptedAt: 0,
+            serviceTime: 0,
+            lbRetried: [],
             status: 'traveling',
             direction: 'forward',
             currentServiceId: serviceId,
@@ -510,7 +640,7 @@ export class Simulation {
                 const missIndex = req.cacheMisses.indexOf(conn.source.serviceId);
                 if (missIndex >= 0) {
                     req.cacheMisses.splice(missIndex, 1);
-                    this.fillCache(conn.source.serviceId, req.resource);
+                    this.fillCache(ctx.services.get(conn.source.serviceId), req.key);
                 }
                 this.continueResponse(req);
                 continue;
@@ -520,9 +650,10 @@ export class Simulation {
             const target = ctx.services.get(targetId);
             const state = this.runtime.get(targetId);
             if (!target || !state || this.isDown(targetId)) {
-                this.fail(req, targetId, true);
+                if (!this.retryFromBalancer(req, conn, ctx)) this.fail(req, targetId, true);
                 continue;
             }
+            if (target.type === ServiceType.API_GATEWAY && !this.admitAtGateway(req, target)) continue;
             const config = getServiceConfig(target.type);
             if (state.queue.length + state.processing.length >= config.queueSize + config.maxConcurrency) {
                 this.fail(req, targetId, true);
@@ -534,6 +665,48 @@ export class Simulation {
         }
     }
 
+    /**
+     * Passive health check: a request a Load Balancer sent to a target that is down is retried once on another
+     * target, and the failed target is ejected for a while.
+     */
+    private retryFromBalancer(req: SimRequest, conn: Connection, ctx: StepContext): boolean {
+        const lb = ctx.services.get(conn.source.serviceId);
+        if (lb?.type !== ServiceType.LOAD_BALANCER) return false;
+        this.ejectionsOf(lb.id).set(conn.target.serviceId, this.now + LB_EJECT_MS);
+        this.markFailure(conn.target.serviceId);
+        if (req.lbRetried.includes(lb.id)) return false;
+        const alternatives = (ctx.outgoing.get(lb.id) ?? []).filter((c) => c.id !== conn.id);
+        const next = this.pickConnection(lb, alternatives, req, ctx);
+        if (!next) return false;
+        req.lbRetried.push(lb.id);
+        req.routeHistory.pop();
+        req.currentServiceId = lb.id;
+        this.send(req, next, ctx);
+        return true;
+    }
+
+    /** A Gateway blocks bots and enforces its rate limit before a request takes a place in its queue */
+    private admitAtGateway(req: SimRequest, gateway: PlacedService): boolean {
+        if (req.kind !== 'client') return true;
+        if (req.bot) {
+            req.status = 'failed';
+            req.currentServiceId = gateway.id;
+            this.metricsCollector.botsBlocked++;
+            if (this.runActive && this.run) this.run.collector.botsBlocked++;
+            return false;
+        }
+        const tokens = this.rateTokens.get(gateway.id);
+        if (tokens === undefined) return true;
+        if (tokens >= 1) {
+            this.rateTokens.set(gateway.id, tokens - 1);
+            return true;
+        }
+        this.metricsCollector.rateLimited++;
+        req.currentServiceId = gateway.id;
+        this.fail(req, gateway.id, false);
+        return false;
+    }
+
     // ── Processing ───────────────────────────────────────────────────
 
     private processServices(ctx: StepContext, dt: number): void {
@@ -543,7 +716,7 @@ export class Simulation {
             if (!state) continue;
             const config = getServiceConfig(svc.type);
 
-            this.startProcessing(state, config.maxConcurrency, []);
+            this.startProcessing(svc, state, []);
 
             if (svc.type === ServiceType.CACHE) this.retryAbandonedWaits(svc, state, ctx);
 
@@ -560,9 +733,9 @@ export class Simulation {
                 const progress = (state.processingProgress.get(req.id) ?? 0) + dt;
                 state.processingProgress.set(req.id, progress);
                 req.totalLatency += dt;
-                if (progress >= config.baseProcessingTime) {
+                if (progress >= req.serviceTime) {
                     done.push(req);
-                    leftovers.push(progress - config.baseProcessingTime);
+                    leftovers.push(progress - req.serviceTime);
                 }
             }
 
@@ -573,20 +746,36 @@ export class Simulation {
             }
 
             // Freed slots pick up the next request right away, with the time left in this step
-            this.startProcessing(state, config.maxConcurrency, leftovers);
+            if (config.maxConcurrency > 0) this.startProcessing(svc, state, leftovers);
         }
     }
 
-    private startProcessing(state: ServiceRuntimeState, maxConcurrency: number, headStart: number[]): void {
-        while (state.processing.length < maxConcurrency && state.queue.length > 0) {
+    private startProcessing(svc: PlacedService, state: ServiceRuntimeState, headStart: number[]): void {
+        const config = getServiceConfig(svc.type);
+        while (state.processing.length < config.maxConcurrency && state.queue.length > 0) {
             const req = state.queue.shift();
             if (!req) break;
             const progress = headStart.shift() ?? 0;
             req.status = 'processing';
             req.totalLatency += progress;
+            req.serviceTime = this.drawServiceTime(svc);
             state.processing.push(req);
             state.processingProgress.set(req.id, progress);
         }
+    }
+
+    /**
+     * Processing time for one request. Variable services draw an Erlang-2 factor (mean 1): most requests
+     * take about the base time, a few take much longer, which is what makes P95 differ from the average.
+     */
+    private drawServiceTime(svc: PlacedService): number {
+        const config = getServiceConfig(svc.type);
+        let factor = 1;
+        if (config.variableProcessing) {
+            const u = Math.max(Number.EPSILON, this.random() * this.random());
+            factor = Math.min(MAX_PROCESSING_FACTOR, -Math.log(u) / 2);
+        }
+        return config.baseProcessingTime * factor * this.slowdownOf(svc.id);
     }
 
     /** A service finished processing a forward request */
@@ -609,7 +798,7 @@ export class Simulation {
 
     /**
      * The routing rule shared by every service: no outgoing connections means this service is the
-     * end of the line and answers; otherwise the request needs a connection that accepts its method.
+     * end of the line and answers; otherwise the request needs a connection that accepts it.
      */
     private forwardOrRespond(svc: PlacedService, req: SimRequest, ctx: StepContext): void {
         if ((ctx.outgoing.get(svc.id) ?? []).length === 0) {
@@ -619,9 +808,9 @@ export class Simulation {
         this.forward(svc, req, ctx);
     }
 
-    /** Send downstream; fails when nothing downstream accepts the method */
+    /** Send downstream; fails when nothing downstream accepts the request */
     private forward(svc: PlacedService, req: SimRequest, ctx: StepContext): boolean {
-        const conn = this.pickConnection(svc, ctx.outgoing.get(svc.id) ?? [], req.method, ctx);
+        const conn = this.pickConnection(svc, ctx.outgoing.get(svc.id) ?? [], req, ctx);
         if (!conn) {
             this.fail(req, svc.id, false);
             return false;
@@ -632,24 +821,27 @@ export class Simulation {
 
     /**
      * Cache-aside: fresh GET hits answer here; misses and writes need a backing store downstream.
-     * Misses store the resource when the answer passes back through; writes evict it.
+     * Misses store the key when the answer passes back through; writes evict it.
      */
     private completeAtCache(svc: PlacedService, req: SimRequest, ctx: StepContext): void {
         const entries = this.entriesOf(svc.id);
         const stats = this.statsOf(svc.id);
 
         if (req.method === RequestMethod.GET) {
-            const storedAt = entries.get(req.resource);
+            const storedAt = entries.get(req.key);
             if (storedAt !== undefined && this.now - storedAt < CACHE_TTL_MS) {
+                // Refresh recency for LRU, keep the original store time for TTL
+                entries.delete(req.key);
+                entries.set(req.key, storedAt);
                 stats.hits++;
                 this.respond(req);
                 return;
             }
-            entries.delete(req.resource);
+            entries.delete(req.key);
             const fills = this.fillsOf(svc.id);
-            const fetchStarted = fills.get(req.resource);
+            const fetchStarted = fills.get(req.key);
             if (fetchStarted !== undefined && this.now - fetchStarted < CACHE_FILL_TIMEOUT_MS) {
-                // Someone already asked downstream for this resource: wait for that answer
+                // Someone already asked downstream for this key: wait for that answer
                 req.status = 'waiting';
                 this.runtime.get(svc.id)?.waiting.push(req);
                 return;
@@ -657,18 +849,18 @@ export class Simulation {
             stats.misses++;
             if (this.forward(svc, req, ctx)) {
                 req.cacheMisses.push(svc.id);
-                fills.set(req.resource, this.now);
+                fills.set(req.key, this.now);
             }
             return;
         }
 
-        entries.delete(req.resource);
+        entries.delete(req.key);
         this.forward(svc, req, ctx);
     }
 
     /**
-     * Writes are acknowledged at once and become messages delivered later by the consumers.
-     * Reads can't be answered by a queue: they wait in line for a reply (request-reply).
+     * Fire-and-forget writes are acknowledged at once and become messages delivered later by the consumers.
+     * Anything that needs a real answer (reads, sync writes) fails: a queue can only promise "later".
      */
     private completeAtQueue(svc: PlacedService, req: SimRequest): void {
         const state = this.runtime.get(svc.id);
@@ -687,21 +879,26 @@ export class Simulation {
             return;
         }
 
-        if (isWrite(req.method)) {
-            if (full) {
-                this.fail(req, svc.id, false);
-                return;
-            }
-            const message = this.createRequest('async', req.method, req.resource, svc.id);
-            this.toBacklog(message, svc.id);
-            this.requests.push(message);
-            state.backlog.push(message);
+        if (req.sync) {
+            this.fail(req, svc.id, false);
+            return;
+        }
+        if (full) {
+            this.fail(req, svc.id, false);
+            return;
+        }
+        if (req.bot) {
+            // Bot writes are acknowledged but not worth tracking
             this.respond(req);
             return;
         }
-
-        // A queue acknowledges commands, not data reads. A GET sent here has no response path.
-        this.fail(req, svc.id, false);
+        const message = this.createRequest('async', req.method, req.resource, svc.id);
+        message.key = req.key;
+        message.acceptedAt = this.now;
+        this.toBacklog(message, svc.id);
+        this.requests.push(message);
+        state.backlog.push(message);
+        this.respond(req);
     }
 
     private recordDatabaseOperation(db: PlacedService, req: SimRequest, ctx: StepContext): void {
@@ -710,15 +907,10 @@ export class Simulation {
             this.run.collector.dbOperations++;
             this.run.collector.cost += DB_OPERATION_COST;
         }
-        if (!isWrite(req.method)) return;
+        if (req.method === RequestMethod.GET) return;
 
-        // Invalidate every upstream Cache that can eventually read from this Database.
-        const upstream = new Map<string, string[]>();
-        for (const conn of ctx.connections.values()) {
-            const list = upstream.get(conn.target.serviceId);
-            if (list) list.push(conn.source.serviceId);
-            else upstream.set(conn.target.serviceId, [conn.source.serviceId]);
-        }
+        // Invalidate the key in every upstream Cache that can eventually read from this Database.
+        const upstream = this.upstreamOf(ctx);
         const visited = new Set<string>();
         const pending = [db.id];
         while (pending.length > 0) {
@@ -727,11 +919,23 @@ export class Simulation {
             visited.add(targetId);
             for (const sourceId of upstream.get(targetId) ?? []) {
                 if (ctx.services.get(sourceId)?.type === ServiceType.CACHE) {
-                    this.cacheEntries.get(sourceId)?.delete(req.resource);
+                    this.cacheEntries.get(sourceId)?.delete(req.key);
                 }
                 pending.push(sourceId);
             }
         }
+    }
+
+    private upstreamOf(ctx: StepContext): Map<string, string[]> {
+        if (ctx.upstream) return ctx.upstream;
+        const upstream = new Map<string, string[]>();
+        for (const conn of ctx.connections.values()) {
+            const list = upstream.get(conn.target.serviceId);
+            if (list) list.push(conn.source.serviceId);
+            else upstream.set(conn.target.serviceId, [conn.source.serviceId]);
+        }
+        ctx.upstream = upstream;
+        return upstream;
     }
 
     // ── Message Queue Delivery ───────────────────────────────────────
@@ -753,7 +957,7 @@ export class Simulation {
             while (inFlight < consumers && state.backlog.length > 0) {
                 const req = state.backlog.shift();
                 if (!req) break;
-                const conn = this.pickConnection(svc, outgoing, req.method, ctx);
+                const conn = this.pickConnection(svc, outgoing, req, ctx);
                 if (!conn) {
                     this.fail(req, svc.id, false);
                     continue;
@@ -775,24 +979,25 @@ export class Simulation {
         req.travelProgress = 0;
         req.routeHistory = [];
         req.cacheMisses = [];
+        req.lbRetried = [];
         req.mqSlot = null;
     }
 
     // ── Routing ──────────────────────────────────────────────────────
 
     /**
-     * Pick an outgoing connection that accepts the method. Load Balancers send to the least busy
-     * healthy target; every other service picks at random, proportionally to connection weights.
+     * Pick an outgoing connection that accepts the request. Load Balancers send to the least busy
+     * target they haven't ejected; every other service picks at random, proportionally to connection weights.
      */
     private pickConnection(
         svc: PlacedService,
         outgoing: Connection[],
-        method: RequestMethod,
+        req: SimRequest,
         ctx: StepContext,
     ): Connection | null {
-        const eligible = outgoing.filter((c) => accepts(c, method));
+        const eligible = outgoing.filter((c) => accepts(c, req));
         if (eligible.length === 0) return null;
-        if (svc.type === ServiceType.LOAD_BALANCER) return this.leastLoaded(eligible, ctx);
+        if (svc.type === ServiceType.LOAD_BALANCER) return this.leastLoaded(svc, eligible, ctx);
 
         const total = eligible.reduce((sum, c) => sum + weightOf(c), 0);
         let roll = this.random() * total;
@@ -803,14 +1008,17 @@ export class Simulation {
         return eligible.at(-1) ?? null;
     }
 
-    private leastLoaded(eligible: Connection[], ctx: StepContext): Connection | null {
+    private leastLoaded(lb: PlacedService, eligible: Connection[], ctx: StepContext): Connection | null {
+        const ejected = this.ejections.get(lb.id);
+        const healthy = eligible.filter((c) => (ejected?.get(c.target.serviceId) ?? 0) <= this.now);
+        const candidates = healthy.length > 0 ? healthy : eligible;
         let best: Connection | null = null;
         let bestScore = Number.POSITIVE_INFINITY;
-        for (const conn of eligible) {
+        for (const conn of candidates) {
             const targetId = conn.target.serviceId;
             const target = ctx.services.get(targetId);
             const state = this.runtime.get(targetId);
-            if (!target || !state || this.isDown(targetId)) continue;
+            if (!target || !state) continue;
             const capacity = Math.max(1, getServiceConfig(target.type).maxConcurrency);
             const load = state.queue.length + state.processing.length + (ctx.inTransit.get(targetId) ?? 0);
             const score = (load + 1) / (capacity * weightOf(conn));
@@ -839,6 +1047,7 @@ export class Simulation {
         req.mqSlot = null;
         if (req.kind === 'async') {
             req.status = 'completed';
+            if (this.runActive && this.run) this.run.collector.recordWriteLanded(this.now - req.acceptedAt);
             return;
         }
         req.direction = 'response';
@@ -849,8 +1058,10 @@ export class Simulation {
         const connId = req.routeHistory.pop();
         if (connId === undefined) {
             req.status = 'completed';
-            this.metricsCollector.recordCompletion(this.now, req.totalLatency);
-            if (this.runActive) this.run?.collector.recordCompletion(req.totalLatency);
+            if (req.bot || req.abandoned) return;
+            const latency = req.priorLatency + req.totalLatency;
+            this.metricsCollector.recordCompletion(this.now, latency);
+            if (this.runActive) this.run?.collector.recordCompletion(latency);
             return;
         }
         req.status = 'traveling';
@@ -859,14 +1070,14 @@ export class Simulation {
     }
 
     /**
-     * A request failed at a service. Client failures are what the player is measured on.
+     * A request failed at a service. Client failures are what the player is measured on (after retries).
      * Messages are retried from their queue when the failure is transient (`retry`), otherwise lost.
      */
     private fail(req: SimRequest, serviceId: string, retry: boolean): void {
         req.mqSlot = null;
         this.markFailure(serviceId);
         // A failed fetch will never fill these caches: whoever waits on it fetches again
-        for (const cacheId of req.cacheMisses) this.cacheFills.get(cacheId)?.delete(req.resource);
+        for (const cacheId of req.cacheMisses) this.cacheFills.get(cacheId)?.delete(req.key);
         req.cacheMisses = [];
 
         if (req.kind === 'async') {
@@ -878,19 +1089,51 @@ export class Simulation {
                 this.metricsCollector.asyncRetries++;
                 return;
             }
-            this.metricsCollector.asyncDropped++;
-            req.status = 'failed';
+            this.loseMessage(req);
             return;
         }
 
         req.status = 'failed';
+        if (!req.abandoned) this.attemptFailed(req, req.totalLatency);
+    }
+
+    /** A client attempt is over without an answer: retry it after a backoff, or record the failure */
+    private attemptFailed(req: SimRequest, spentMs: number): void {
+        if (req.bot) return;
+        const pattern = this.trafficFor(req.originServiceId);
+        const retries = pattern.retries ?? 0;
+        const run = this.run;
+        const trafficOver = run !== null && (run.finished || run.elapsedMs >= run.durationMs + RUN_DRAIN_MS);
+        if (req.attempt < retries && !trafficOver) {
+            const backoff = (pattern.backoffMs ?? DEFAULT_BACKOFF_MS) * 2 ** req.attempt;
+            const template = { ...req, attempt: req.attempt + 1, priorLatency: req.priorLatency + spentMs + backoff };
+            this.pendingRetries.push({ at: this.now + backoff, originId: req.originServiceId, template });
+            return;
+        }
         this.metricsCollector.recordFailure(this.now);
         if (this.runActive) this.run?.collector.recordFailure();
     }
 
+    /** Clients give up on attempts that took longer than their timeout; the work keeps going without them */
+    private checkTimeouts(): void {
+        for (const req of this.requests) {
+            if (req.kind !== 'client' || req.abandoned || req.bot) continue;
+            if (req.status === 'completed' || req.status === 'failed') continue;
+            const timeout = this.trafficFor(req.originServiceId).timeoutMs;
+            if (timeout === undefined || req.totalLatency < timeout) continue;
+            req.abandoned = true;
+            this.attemptFailed(req, timeout);
+        }
+    }
+
     private drop(req: SimRequest, serviceId: string): void {
         this.markFailure(serviceId);
+        this.loseMessage(req);
+    }
+
+    private loseMessage(req: SimRequest): void {
         this.metricsCollector.asyncDropped++;
+        if (this.runActive && this.run) this.run.collector.lostWrites++;
         req.status = 'failed';
     }
 
@@ -904,7 +1147,7 @@ export class Simulation {
 
     private accrueInfrastructureCost(ctx: StepContext, dt: number): void {
         let perSecond = 0;
-        for (const svc of ctx.services.values()) perSecond += getServiceConfig(svc.type).costPerSecond;
+        for (const svc of ctx.services.values()) perSecond += serviceCostPerSecond(svc.type, svc.settings);
         const amount = (perSecond * dt) / 1000;
         this.metricsCollector.recordCost(this.now, amount);
         if (this.runActive && this.run && this.run.elapsedMs < this.run.durationMs) {
@@ -935,20 +1178,35 @@ export class Simulation {
             .filter((pop) => pop.remainingMs > 0);
     }
 
-    /** Close the run once traffic stopped and every client request finished (or timed out) */
+    /**
+     * Close the run once traffic stopped and everything the player is measured on settled: client requests
+     * answered or failed, retries done, queued writes delivered. After the drain window, whatever is left
+     * counts against the player.
+     */
     private advanceRun(dt: number): void {
         const run = this.run;
         if (!run || run.finished) return;
         run.elapsedMs += dt;
         if (run.elapsedMs < run.durationMs) return;
 
-        const waiting = this.requests.filter((r) => r.kind === 'client');
-        if (waiting.length > 0 && run.elapsedMs < run.durationMs + RUN_DRAIN_MS) return;
+        const openClients = this.requests.filter((r) => r.kind === 'client' && !r.abandoned && !r.bot);
+        const pendingWrites = this.requests.filter((r) => r.kind === 'async');
+        const settled = openClients.length === 0 && pendingWrites.length === 0 && this.pendingRetries.length === 0;
+        if (!settled && run.elapsedMs < run.durationMs + RUN_DRAIN_MS) return;
 
-        for (const req of waiting) {
+        for (const req of openClients) {
             req.status = 'failed';
             run.collector.recordFailure();
             this.metricsCollector.recordFailure(this.now);
+        }
+        for (let i = 0; i < this.pendingRetries.length; i++) {
+            run.collector.recordFailure();
+            this.metricsCollector.recordFailure(this.now);
+        }
+        this.pendingRetries = [];
+        for (const req of pendingWrites) {
+            req.status = 'failed';
+            run.collector.lostWrites++;
         }
         run.finished = true;
         run.summary = run.collector.summarize(run.durationMs);
@@ -959,12 +1217,21 @@ export class Simulation {
         return this.run !== null && !this.run.finished;
     }
 
-    private isDown(serviceId: string): boolean {
+    private activeOutage(serviceId: string): SimOutage | undefined {
         const run = this.run;
-        if (!run || run.finished) return false;
-        return run.outages.some(
+        if (!run || run.finished) return undefined;
+        return run.outages.find(
             (o) => o.serviceId === serviceId && run.elapsedMs >= o.atMs && run.elapsedMs < o.atMs + o.durationMs,
         );
+    }
+
+    private isDown(serviceId: string): boolean {
+        const outage = this.activeOutage(serviceId);
+        return outage !== undefined && outage.slowdown === undefined;
+    }
+
+    private slowdownOf(serviceId: string): number {
+        return this.activeOutage(serviceId)?.slowdown ?? 1;
     }
 
     private phaseLabel(run: ActiveRun): string {
@@ -980,15 +1247,24 @@ export class Simulation {
         return 'Live traffic';
     }
 
-    /** An answer for a missed resource passed back through the cache: store it and answer everyone waiting */
-    private fillCache(cacheId: string, resource: string): void {
-        const state = this.runtime.get(cacheId);
+    /** An answer for a missed key passed back through the cache: store it (evicting LRU) and answer everyone waiting */
+    private fillCache(cache: PlacedService | undefined, key: string): void {
+        if (!cache) return;
+        const state = this.runtime.get(cache.id);
         if (!state) return;
-        this.entriesOf(cacheId).set(resource, this.now);
-        this.cacheFills.get(cacheId)?.delete(resource);
-        const stats = this.statsOf(cacheId);
+        const entries = this.entriesOf(cache.id);
+        const capacity = CACHE_SIZES[cacheSizeOf(cache.settings)].capacity;
+        entries.delete(key);
+        while (entries.size >= capacity) {
+            const oldest = entries.keys().next().value;
+            if (oldest === undefined) break;
+            entries.delete(oldest);
+        }
+        entries.set(key, this.now);
+        this.cacheFills.get(cache.id)?.delete(key);
+        const stats = this.statsOf(cache.id);
         for (const waiter of state.waiting) {
-            if (waiter.status !== 'waiting' || waiter.resource !== resource) continue;
+            if (waiter.status !== 'waiting' || waiter.key !== key) continue;
             stats.hits++;
             this.respond(waiter);
         }
@@ -1000,17 +1276,26 @@ export class Simulation {
         if (state.waiting.length === 0) return;
         const fills = this.fillsOf(svc.id);
         const abandoned = state.waiting.filter((req) => {
-            const started = fills.get(req.resource);
+            const started = fills.get(req.key);
             return started === undefined || this.now - started >= CACHE_FILL_TIMEOUT_MS;
         });
         if (abandoned.length === 0) return;
         state.waiting = state.waiting.filter((req) => !abandoned.includes(req));
         for (const req of abandoned) {
-            if (fills.has(req.resource) && this.now - (fills.get(req.resource) ?? 0) >= CACHE_FILL_TIMEOUT_MS) {
-                fills.delete(req.resource);
+            if (fills.has(req.key) && this.now - (fills.get(req.key) ?? 0) >= CACHE_FILL_TIMEOUT_MS) {
+                fills.delete(req.key);
             }
             this.completeAtCache(svc, req, ctx);
         }
+    }
+
+    private ejectionsOf(lbId: string): Map<string, number> {
+        let ejections = this.ejections.get(lbId);
+        if (!ejections) {
+            ejections = new Map();
+            this.ejections.set(lbId, ejections);
+        }
+        return ejections;
     }
 
     private fillsOf(cacheId: string): Map<string, number> {
