@@ -21,7 +21,9 @@ If a fixed version is unavailable or incompatible, inspect the dependency path w
 
 ## Current scan and disposition
 
-The 2026-10-11 scan used Bun `1.3.4` against `bun.lock` after `bun update` confirmed there were no compatible lockfile updates available. It found 80 advisories: 28 high, 46 moderate, 6 low, and no critical. The complete advisory IDs, titles, severity, affected package versions, and source links are retained in [dependency-audit-2026-10-11.json](dependency-audit-2026-10-11.json).
+The 2026-12-16 scan used Bun against `bun.lock` and found 142 advisories across 29 packages: 59 high, 73 moderate, 10 low, and no critical. The complete advisory IDs, titles, severity, affected package versions, and source links are retained in [dependency-audit-2026-12-16.json](dependency-audit-2026-12-16.json). The previous scan (2026-10-11: 80 advisories, 28 high, 46 moderate, 6 low) is kept in [dependency-audit-2026-10-11.json](dependency-audit-2026-10-11.json); the increase comes from new advisories against the same build and test tooling, not from new dependencies.
+
+Before that scan, a critical advisory for `cross-spawn` below 7.1.0 (GHSA-ghv9-86vm-4v8m, command injection on Windows) reached the Angular CLI's Model Context Protocol tooling. It is fixed with a narrow `cross-spawn: ^7.1.0` override in `package.json`, which resolves to 7.1.2 and keeps the CI critical gate passing.
 
 All current high and moderate findings have the same temporary disposition: **acknowledged and awaiting a tested upstream fix; not ignored**. `bun pm why` confirms representative findings such as Hono and `@hono/node-server` enter through Angular CLI's Model Context Protocol tooling, `fast-uri` through Angular DevKit/AJV, Rollup through Vite, and `ws` through jsdom. Vercel serves a static frontend and the repository has no application server. This reduces the relevance of server-adapter findings to the deployed app, but it does not prove every advisory unreachable; each remains tracked by its GHSA in the retained scan and GitHub alert feed.
 
