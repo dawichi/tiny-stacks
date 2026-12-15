@@ -1,17 +1,33 @@
-import type { ServiceType } from '../game/service-types.config';
+import type { ServiceSettings, ServiceType } from '../game/service-types.config';
 import type { ConnectionFilter, RequestMethod, RunSummary, TrafficPattern } from '../game/sim-types';
 
-// ── Win Condition Types ──────────────────────────────────────────────
+// ── Concepts ─────────────────────────────────────────────────────────
+
+/**
+ * What a level teaches. Each level introduces at most one concept and may only rely on concepts
+ * introduced earlier (checked by the balance harness).
+ */
+export type Concept =
+    | 'cache'
+    | 'cache-sizing'
+    | 'scale-out'
+    | 'load-balancing'
+    | 'async-writes'
+    | 'gateway-auth'
+    | 'path-rules'
+    | 'rate-limiting';
+
+// ── Conditions ───────────────────────────────────────────────────────
 
 export type ConditionOperator = '>=' | '<=' | '<' | '>' | '==';
 
 /** Topology checks, evaluated on the board as the player builds it */
-export type TopologyMetric = 'pathExists' | 'pathNotExists' | 'filteredPathExists';
+export type TopologyMetric = 'pathExists' | 'pathNotExists' | 'filteredPathExists' | 'allEdgesTo';
 
 /** Outcome checks, evaluated on the results of a deploy run */
 export type RunMetric = keyof Pick<
     RunSummary,
-    'errorRate' | 'avgLatency' | 'p95Latency' | 'throughput' | 'cost' | 'dbOperations'
+    'errorRate' | 'avgLatency' | 'p95Latency' | 'throughput' | 'cost' | 'dbOperations' | 'lostWrites' | 'writeLagP95'
 >;
 
 /** A topology condition: purely declarative, JSON-serializable */
@@ -19,7 +35,7 @@ export interface TopologyCondition {
     metric: TopologyMetric;
     operator: ConditionOperator;
     value: number;
-    /** Ordered service type chain, hop by hop */
+    /** Ordered service type chain, hop by hop. For 'allEdgesTo': [from, to]. */
     path: ServiceType[];
     /** For 'filteredPathExists': the hop's route rule must allow EXACTLY these methods */
     requiredMethods?: RequestMethod[];
@@ -33,12 +49,22 @@ export interface MetricCondition {
 }
 
 /**
- * Star tier: the board must match every topology condition (the pattern being taught)
- * and the deploy run must meet every threshold (proof that it works).
+ * A hard rule of the level. Failing any requirement scores zero stars, whatever the metrics.
+ * Levels only declare one when the rule itself is the lesson.
  */
+export type Requirement =
+    | { kind: 'topology'; label: string; condition: TopologyCondition }
+    | { kind: 'metric'; label: string; condition: MetricCondition };
+
+/** P95 targets come from a small fixed set so levels stay comparable. 1500 is for levels where clients retry. */
+export type SloMs = 500 | 800 | 1000 | 1500;
+
+export const SLO_VALUES: readonly SloMs[] = [500, 800, 1000, 1500];
+
+/** A star tier, derived from the level's SLO and budget (see `starTiers`) */
 export interface StarTier {
-    label: string; // achievement name shown to the player
-    conditions: TopologyCondition[];
+    label: string;
+    description: string;
     thresholds: MetricCondition[];
 }
 
@@ -49,6 +75,7 @@ export interface ChallengeService {
     type: ServiceType;
     gridX: number;
     gridY: number;
+    settings?: ServiceSettings;
 }
 
 /** A pre-placed connection (references services by array index). Always editable. */
@@ -71,6 +98,8 @@ export interface ChallengeOutage {
     serviceIndex: number;
     atMs: number;
     durationMs: number;
+    /** Omitted: the service is down. A number: it processes this many times slower. */
+    slowdown?: number;
 }
 
 // ── Challenge Definition ─────────────────────────────────────────────
@@ -79,16 +108,33 @@ export interface ChallengeOutage {
 export interface ChallengeDefinition {
     id: string;
     name: string;
+    /** 1-based chapter number (see `CHAPTERS`) */
+    chapter: number;
     description: string;
     briefing: string;
+    /** New concept this level introduces (at most one) */
+    teaches: Concept[];
+    /** Earlier concepts the intended solution relies on */
+    uses: Concept[];
     services: ChallengeService[];
     connections: ChallengeConnection[];
     /** `requestsPerSecond` drives the build phase; `phases` script the deploy run */
     traffic: ChallengeTraffic[];
     outages?: ChallengeOutage[];
-    /** Services the player can place, with per-type quantity limits */
-    availableResources: { type: ServiceType; count: number }[];
-    stars: [StarTier, StarTier, StarTier];
+    /** Service types the player can place */
+    palette: ServiceType[];
+    /** Optional caps per type, only in the level that introduces a service */
+    limits?: Partial<Record<ServiceType, number>>;
+    requirements: Requirement[];
+    /** ★2 needs P95 below this */
+    sloP95Ms: SloMs;
+    /** ★3 needs the run to cost no more than this */
+    budget: number;
+}
+
+export interface Chapter {
+    number: number;
+    name: string;
 }
 
 // ── Results ──────────────────────────────────────────────────────────
@@ -99,9 +145,15 @@ export interface ThresholdResult {
     passed: boolean;
 }
 
+export interface RequirementResult {
+    label: string;
+    passed: boolean;
+    /** Measured value for metric requirements */
+    actual?: number;
+}
+
 export interface TierResult {
     label: string;
-    topologyPassed: boolean;
     thresholds: ThresholdResult[];
     earned: boolean;
 }
@@ -110,6 +162,8 @@ export interface TierResult {
 export interface DeployResult {
     summary: RunSummary;
     stars: number;
+    requirements: RequirementResult[];
+    requirementsPassed: boolean;
     tiers: TierResult[];
 }
 
@@ -118,11 +172,11 @@ export interface DeployResult {
 /** Persisted player progress per challenge */
 export interface ChallengeProgressEntry {
     starsEarned: number; // 0-3
-    /** Best p95 latency (ms) measured in a deploy run */
+    /** Best p95 latency (ms) measured in a deploy run that earned a star */
     bestP95?: number;
-    /** Best error rate (%) measured in a deploy run */
+    /** Best error rate (%) measured in a deploy run that earned a star */
     bestErrorRate?: number;
-    /** Lowest cost measured in a deploy run */
+    /** Lowest cost measured in a deploy run that earned a star */
     bestCost?: number;
 }
 

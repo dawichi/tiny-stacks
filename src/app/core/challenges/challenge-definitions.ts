@@ -1,18 +1,43 @@
 import { ServiceType } from '../game/service-types.config';
 import { RequestMethod } from '../game/sim-types';
-import type { ChallengeDefinition } from './challenge.model';
-import { filtered, metric, noPath, path, paths, phase, READS, WRITES } from './challenge-conditions';
+import type { ChallengeDefinition, Chapter, Concept } from './challenge.model';
+import { metric, onlyInto, phase, requireMetric, requireTopology } from './challenge-conditions';
 
 const { ORIGIN, API_GATEWAY: GW, REST_SERVICE: REST, DATABASE: DB, CACHE, MESSAGE_QUEUE: MQ } = ServiceType;
 const LB = ServiceType.LOAD_BALANCER;
-const { GET, POST, PUT, DELETE } = RequestMethod;
+const { GET, POST, PUT } = RequestMethod;
+
+/**
+ * Chapters group levels by theme. The progression rules (one new concept per level, concepts only used
+ * after they are introduced, fixed SLO values) are checked by `balance.spec.ts`.
+ */
+export const CHAPTERS: Chapter[] = [
+    { number: 1, name: 'Find the bottleneck' },
+    { number: 2, name: 'Scale and survive' },
+    { number: 3, name: 'Writes' },
+    { number: 4, name: 'The edge' },
+    { number: 5, name: 'Failure under pressure' },
+    { number: 6, name: 'Launch' },
+];
+
+/** The concept that first puts each placeable service type in the palette */
+export const SERVICE_CONCEPTS: Partial<Record<ServiceType, Concept>> = {
+    [CACHE]: 'cache',
+    [REST]: 'scale-out',
+    [LB]: 'load-balancing',
+    [MQ]: 'async-writes',
+    [GW]: 'gateway-auth',
+};
+
+/** Requirement shared by every level with a Message Queue lesson */
+const NO_LOST_WRITES = requireMetric('Every acknowledged write reaches the Database', metric('lostWrites', '==', 0));
 
 /**
  * All challenge definitions. Pure data, no logic.
  *
- * Each level: the build phase runs `requestsPerSecond`; Deploy runs the traffic `phases`
- * (and `outages`), then every star needs its topology AND its thresholds.
- * Per-level design notes and calibration numbers live in `docs/gameplay/challenges.md`.
+ * Star rules are the same in every level (see `starTiers`): ★1 errors < 5%, ★2 errors < 1% and P95 under
+ * `sloP95Ms`, ★3 the same within `budget`. Requirements must hold for any star.
+ * Calibration numbers and the generated balance report live in `docs/gameplay/challenges.md`.
  *
  * Port indices reference (from service-types.config.ts):
  *   Origin:         [0] east OUTPUT
@@ -24,82 +49,26 @@ const { GET, POST, PUT, DELETE } = RequestMethod;
  *   Load Balancer:  [0] west INPUT,  [1] east OUTPUT, [2] east OUTPUT
  */
 export const CHALLENGE_DEFINITIONS: ChallengeDefinition[] = [
-    // ── Level 1: Cache Layer ─────────────────────────────────────────
+    // ── Chapter 1: Find the bottleneck ───────────────────────────────
     {
-        id: 'level-1',
-        name: 'Cache Layer',
-        description: 'Monday morning peak. The database is drowning in repeated reads.',
+        id: 'hot-reads',
+        name: 'Hot Reads',
+        chapter: 1,
+        description: 'Monday morning peak. The Database is drowning in the same few reads.',
         briefing:
-            "It's 9am on a Monday and the dashboards are lighting up. " +
-            'Your REST Service sends every request straight to the Database, and most of them are the same few reads. ' +
-            'At peak the Database can only handle about 20 requests per second, so requests start failing. ' +
-            'Put a Cache in front of it so repeat reads never reach the Database. ' +
-            'Writes still have to land in the Database: decide how they get there.',
+            'Your REST Service sends every request straight to the Database, which handles about 20 requests per second. ' +
+            'At the morning peak traffic goes well past that, and most of it is the same few product and user pages. ' +
+            'Put a Cache between them so repeat reads never reach the Database. Writes pass through the Cache and evict what they change.',
+        teaches: ['cache'],
+        uses: [],
         services: [
             { type: ORIGIN, gridX: 0, gridY: 6 },
             { type: REST, gridX: 4, gridY: 5 },
-            { type: DB, gridX: 14, gridY: 5 },
+            { type: DB, gridX: 15, gridY: 5 },
         ],
         connections: [
             { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
             { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 2, targetPortIndex: 0 },
-        ],
-        traffic: [
-            {
-                originIndex: 0,
-                pattern: {
-                    requestsPerSecond: 15,
-                    distribution: [
-                        { method: GET, resource: 'users', weight: 45 },
-                        { method: GET, resource: 'products', weight: 30 },
-                        { method: POST, resource: 'orders', weight: 15 },
-                        { method: PUT, resource: 'users', weight: 10 },
-                    ],
-                    phases: [phase('Warm-up', 8, 15), phase('Morning peak', 12, 32), phase('Cool-down', 5, 15)],
-                },
-            },
-        ],
-        availableResources: [{ type: CACHE, count: 1 }],
-        stars: [
-            {
-                label: 'Cache in the pipeline',
-                conditions: [path(REST, CACHE, DB), path(REST, DB)],
-                thresholds: [metric('errorRate', '<', 5)],
-            },
-            {
-                label: 'No direct DB access',
-                conditions: [path(REST, CACHE, DB), noPath(REST, DB)],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 900)],
-            },
-            {
-                label: 'Smart read/write routing',
-                conditions: [path(REST, CACHE, DB), filtered(REST, CACHE, READS), filtered(REST, DB, WRITES)],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 800)],
-            },
-        ],
-    },
-
-    // ── Level 2: Two Backends ────────────────────────────────────────
-    {
-        id: 'level-2',
-        name: 'Two Backends',
-        description: 'Both backends will crash during the deploy. Keep the site up anyway.',
-        briefing:
-            'Ops warned you: the hosts behind your REST Services are unstable today. ' +
-            'During the deploy, REST 1 will go down for a few seconds, and later REST 2 will too. ' +
-            'Right now every request goes to REST 1, so when it crashes, everything fails. ' +
-            'Wiring Origin to both backends spreads the traffic, but a random split still sends half the requests to whichever one is down. ' +
-            'A Load Balancer checks health and only sends traffic to backends that are up.',
-        services: [
-            { type: ORIGIN, gridX: 0, gridY: 6 },
-            { type: REST, gridX: 9, gridY: 3 },
-            { type: REST, gridX: 9, gridY: 9 },
-            { type: DB, gridX: 14, gridY: 5 },
-        ],
-        connections: [
-            { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
-            { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
-            { sourceIndex: 2, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
         ],
         traffic: [
             {
@@ -107,232 +76,41 @@ export const CHALLENGE_DEFINITIONS: ChallengeDefinition[] = [
                 pattern: {
                     requestsPerSecond: 12,
                     distribution: [
-                        { method: GET, resource: 'users', weight: 40 },
-                        { method: GET, resource: 'products', weight: 20 },
-                        { method: POST, resource: 'orders', weight: 20 },
-                        { method: PUT, resource: 'users', weight: 10 },
-                        { method: DELETE, resource: 'orders', weight: 10 },
+                        { method: GET, resource: 'products', weight: 50, keys: 20 },
+                        { method: GET, resource: 'users', weight: 30, keys: 15 },
+                        { method: POST, resource: 'orders', weight: 12, keys: 1000, skew: 0 },
+                        { method: PUT, resource: 'users', weight: 8, keys: 15 },
                     ],
-                    phases: [phase('Steady traffic', 28, 12)],
+                    phases: [phase('Warm-up', 8, 12), phase('Morning peak', 12, 30), phase('Cool-down', 6, 12)],
                 },
             },
         ],
-        outages: [
-            { serviceIndex: 1, atMs: 5000, durationMs: 8000 },
-            { serviceIndex: 2, atMs: 18000, durationMs: 3000 },
-        ],
-        availableResources: [{ type: LB, count: 1 }],
-        stars: [
-            {
-                label: 'Wire up the idle backend',
-                conditions: [paths(2, ORIGIN, REST, DB), noPath(ORIGIN, LB)],
-                thresholds: [metric('errorRate', '<', 26)],
-            },
-            {
-                label: 'LB added but hedged',
-                conditions: [path(ORIGIN, LB, REST, DB), path(ORIGIN, REST)],
-                thresholds: [metric('errorRate', '<', 18)],
-            },
-            {
-                label: 'Health-checked entry point',
-                conditions: [paths(2, ORIGIN, LB, REST, DB), noPath(ORIGIN, REST)],
-                thresholds: [metric('errorRate', '<', 3)],
-            },
-        ],
+        palette: [CACHE],
+        limits: { [CACHE]: 1 },
+        requirements: [],
+        sloP95Ms: 800,
+        budget: 215,
     },
-
-    // ── Level 3: Smart Routes ────────────────────────────────────────
     {
-        id: 'level-3',
-        name: 'Smart Routes',
-        description: 'The cache is there, but half the reads walk right past it.',
+        id: 'long-tail',
+        name: 'Long Tail',
+        chapter: 1,
+        description: 'The catalog grew. The Cache is there, but it keeps forgetting.',
         briefing:
-            'Your team wired up a Cache last sprint but left the old REST to Database connection in place, with no route rules. ' +
-            'REST picks between the two at random, so half of the reads skip the cache and hit the Database anyway. ' +
-            'At peak that is more than the Database can take. ' +
-            'Fix the routing: no new services, just connections and route rules. ' +
-            'Route rules are how real API gateways and service meshes decide where each request goes.',
+            'The catalog now has about two hundred popular pages and the Cache your team added only holds 50 keys. ' +
+            'A few products are very popular and the rest are visited now and then, so a small Cache keeps evicting keys it will need again. ' +
+            'Select the Cache to see its hit rate and pick a size. Bigger Caches hit more often but cost more: find the size that is enough.',
+        teaches: ['cache-sizing'],
+        uses: ['cache'],
         services: [
             { type: ORIGIN, gridX: 0, gridY: 6 },
             { type: REST, gridX: 4, gridY: 5 },
-            { type: CACHE, gridX: 10, gridY: 3 },
-            { type: DB, gridX: 14, gridY: 5 },
+            { type: CACHE, gridX: 9, gridY: 3, settings: { cacheSize: 'small' } },
+            { type: DB, gridX: 15, gridY: 5 },
         ],
         connections: [
             { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
             { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 2, targetPortIndex: 0 },
-            { sourceIndex: 2, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
-            { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
-        ],
-        traffic: [
-            {
-                originIndex: 0,
-                pattern: {
-                    requestsPerSecond: 15,
-                    distribution: [
-                        { method: GET, resource: 'products', weight: 45 },
-                        { method: GET, resource: 'users', weight: 25 },
-                        { method: POST, resource: 'orders', weight: 20 },
-                        { method: DELETE, resource: 'orders', weight: 10 },
-                    ],
-                    phases: [phase('Warm-up', 8, 15), phase('Peak', 12, 36), phase('Cool-down', 5, 15)],
-                },
-            },
-        ],
-        availableResources: [],
-        stars: [
-            {
-                label: 'Everything through the cache',
-                conditions: [path(REST, CACHE, DB), noPath(REST, DB)],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 600)],
-            },
-            {
-                label: 'Writes bypass the cache',
-                conditions: [path(REST, CACHE, DB), filtered(REST, DB, WRITES)],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 600)],
-            },
-            {
-                label: 'Fully controlled routes',
-                conditions: [path(REST, CACHE, DB), filtered(REST, CACHE, READS), filtered(REST, DB, WRITES)],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 600)],
-            },
-        ],
-    },
-
-    // ── Level 4: Write Buffer ────────────────────────────────────────
-    {
-        id: 'level-4',
-        name: 'Write Buffer',
-        description: 'Holiday sale just went live. Orders are flooding in.',
-        briefing:
-            "It's December 25th, 8am, and the order rush has started. " +
-            'Every POST, PUT and DELETE waits on the Database, and the same slow Database also has to answer every read. ' +
-            'Place a Message Queue for the writes: it confirms each order at once and feeds the Database at a pace it can handle. ' +
-            'Careful with reads: a queue cannot answer a GET, so a read sent through it waits in line behind every order.',
-        services: [
-            { type: ORIGIN, gridX: 0, gridY: 6 },
-            { type: REST, gridX: 4, gridY: 5 },
-            { type: DB, gridX: 14, gridY: 5 },
-        ],
-        connections: [
-            { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
-            { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 2, targetPortIndex: 0 },
-        ],
-        traffic: [
-            {
-                originIndex: 0,
-                pattern: {
-                    requestsPerSecond: 15,
-                    distribution: [
-                        { method: POST, resource: 'orders', weight: 35 },
-                        { method: PUT, resource: 'inventory', weight: 20 },
-                        { method: DELETE, resource: 'orders', weight: 15 },
-                        { method: GET, resource: 'products', weight: 20 },
-                        { method: GET, resource: 'users', weight: 10 },
-                    ],
-                    phases: [phase('Warm-up', 6, 15), phase('Order rush', 12, 32), phase('Cool-down', 8, 12)],
-                },
-            },
-        ],
-        availableResources: [{ type: MQ, count: 1 }],
-        stars: [
-            {
-                label: 'Plug in the queue',
-                conditions: [path(REST, MQ, DB), path(REST, DB)],
-                thresholds: [metric('errorRate', '<', 20)],
-            },
-            {
-                label: 'Queue accepts writes',
-                conditions: [path(REST, MQ, DB), path(REST, DB), filtered(REST, MQ, WRITES)],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 800)],
-            },
-            {
-                label: 'Smart split',
-                conditions: [path(MQ, DB), filtered(REST, MQ, WRITES), filtered(REST, DB, READS)],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 500)],
-            },
-        ],
-    },
-
-    // ── Level 5: The Gateway ─────────────────────────────────────────
-    {
-        id: 'level-5',
-        name: 'The Gateway',
-        description: 'Security audit: backends are directly exposed. Single entry point required.',
-        briefing:
-            'Your compliance review came back with a red flag: Origin connects straight to the REST Service, ' +
-            'with no rate limiting, no auth layer and no single point of control. ' +
-            'Place an API Gateway and route all traffic through it, then remove the direct Origin to REST connection. ' +
-            'The audit also flagged slow reads at peak: the Database cannot keep up with the repeat reads. ' +
-            'For full marks, add a Cache on the read path too.',
-        services: [
-            { type: ORIGIN, gridX: 0, gridY: 6 },
-            { type: REST, gridX: 7, gridY: 5 },
-            { type: DB, gridX: 14, gridY: 5 },
-        ],
-        connections: [
-            { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
-            { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 2, targetPortIndex: 0 },
-        ],
-        traffic: [
-            {
-                originIndex: 0,
-                pattern: {
-                    requestsPerSecond: 15,
-                    distribution: [
-                        { method: GET, resource: 'users', weight: 45 },
-                        { method: GET, resource: 'products', weight: 35 },
-                        { method: POST, resource: 'orders', weight: 12 },
-                        { method: PUT, resource: 'users', weight: 5 },
-                        { method: DELETE, resource: 'orders', weight: 3 },
-                    ],
-                    phases: [phase('Warm-up', 8, 15), phase('Peak', 10, 28), phase('Cool-down', 6, 15)],
-                },
-            },
-        ],
-        availableResources: [
-            { type: GW, count: 1 },
-            { type: CACHE, count: 1 },
-        ],
-        stars: [
-            {
-                label: 'Gateway online',
-                conditions: [path(ORIGIN, GW, REST), path(ORIGIN, REST)],
-                thresholds: [metric('errorRate', '<', 20)],
-            },
-            {
-                label: 'Single entry point',
-                conditions: [path(ORIGIN, GW, REST), noPath(ORIGIN, REST)],
-                thresholds: [metric('errorRate', '<', 20)],
-            },
-            {
-                label: 'Gateway + cache',
-                conditions: [path(ORIGIN, GW, REST), noPath(ORIGIN, REST), path(REST, CACHE, DB)],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 800)],
-            },
-        ],
-    },
-
-    // ── Level 6: Scale + Cache ───────────────────────────────────────
-    {
-        id: 'level-6',
-        name: 'Scale + Cache',
-        description: 'You just hit the front page. Traffic is about to triple.',
-        briefing:
-            'The post went live an hour ago and the traffic graph is going vertical. ' +
-            'Two REST Services are already wired to the Database, but Origin has no way in yet. ' +
-            'One REST Service handles about 40 requests per second; the peak is more than that. ' +
-            'Place a Load Balancer to spread traffic across both backends, ' +
-            'and a Cache to keep the flood of repeated reads away from the Database. ' +
-            'For the cleanest architecture, both backends share the Cache and only send it reads.',
-        services: [
-            { type: ORIGIN, gridX: 0, gridY: 6 },
-            { type: REST, gridX: 9, gridY: 2 },
-            { type: REST, gridX: 9, gridY: 9 },
-            { type: DB, gridX: 16, gridY: 5 },
-        ],
-        connections: [
-            { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
             { sourceIndex: 2, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
         ],
         traffic: [
@@ -341,65 +119,261 @@ export const CHALLENGE_DEFINITIONS: ChallengeDefinition[] = [
                 pattern: {
                     requestsPerSecond: 15,
                     distribution: [
-                        { method: GET, resource: 'products', weight: 50 },
-                        { method: GET, resource: 'users', weight: 25 },
-                        { method: POST, resource: 'orders', weight: 15 },
-                        { method: PUT, resource: 'products', weight: 5 },
-                        { method: DELETE, resource: 'orders', weight: 5 },
+                        { method: GET, resource: 'products', weight: 62, keys: 130, skew: 0.5 },
+                        { method: GET, resource: 'users', weight: 28, keys: 60, skew: 0.5 },
+                        { method: POST, resource: 'orders', weight: 10, keys: 1000, skew: 0 },
                     ],
-                    phases: [phase('Warm-up', 8, 15), phase('Front page', 12, 46), phase('Cool-down', 6, 15)],
+                    phases: [phase('Warm-up', 8, 15), phase('Peak', 12, 38), phase('Cool-down', 6, 15)],
                 },
             },
         ],
-        availableResources: [
-            { type: LB, count: 1 },
-            { type: CACHE, count: 1 },
-        ],
-        stars: [
-            {
-                label: 'Just scale',
-                conditions: [paths(2, ORIGIN, LB, REST, DB)],
-                thresholds: [metric('throughput', '>=', 15)],
-            },
-            {
-                label: 'Scale + shared cache',
-                conditions: [paths(2, ORIGIN, LB, REST, CACHE, DB)],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 1000)],
-            },
-            {
-                label: 'Cache for reads only',
-                conditions: [
-                    paths(2, ORIGIN, LB, REST, CACHE, DB),
-                    filtered(REST, CACHE, READS),
-                    filtered(REST, DB, WRITES),
-                ],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 900)],
-            },
-        ],
+        palette: [CACHE],
+        requirements: [],
+        sloP95Ms: 800,
+        budget: 255,
     },
 
-    // ── Level 7: Two Paths ───────────────────────────────────────────
+    // ── Chapter 2: Scale and survive ─────────────────────────────────
     {
-        id: 'level-7',
-        name: 'Two Paths',
-        description: 'Reads and writes are fighting over the same backends.',
+        id: 'scale-out',
+        name: 'Scale Out',
+        chapter: 2,
+        description: 'Front page traffic. One backend is not enough any more.',
         briefing:
-            'Both REST Services send traffic straight to the same Database, where reads and writes compete for capacity. ' +
-            'Build a shared read path with a Cache and a write path with a Message Queue. ' +
-            'At first, Origin still splits requests randomly, so some reads can land on the queue side and fail. ' +
-            'Route reads to the backend connected to the Cache and writes to the backend connected to both paths. ' +
-            'For full marks, add downstream rules too: the shared backend should send reads to Cache and writes to the Queue.',
+            'The Cache keeps the Database calm, but now the REST Service itself is the bottleneck: one instance handles about 40 requests per second, and the peak is well above that. ' +
+            'Add a second REST Service and connect Origin to both. Origin splits requests at random between its connections, which is fine while both backends are healthy.',
+        teaches: ['scale-out'],
+        uses: ['cache'],
         services: [
             { type: ORIGIN, gridX: 0, gridY: 6 },
-            { type: REST, gridX: 5, gridY: 2 },
-            { type: REST, gridX: 5, gridY: 10 },
-            { type: DB, gridX: 16, gridY: 5 },
+            { type: REST, gridX: 4, gridY: 3 },
+            { type: CACHE, gridX: 10, gridY: 6, settings: { cacheSize: 'medium' } },
+            { type: DB, gridX: 15, gridY: 5 },
+        ],
+        connections: [
+            { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
+            { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 2, targetPortIndex: 0 },
+            { sourceIndex: 2, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
+        ],
+        traffic: [
+            {
+                originIndex: 0,
+                pattern: {
+                    requestsPerSecond: 20,
+                    distribution: [
+                        { method: GET, resource: 'products', weight: 60, keys: 40 },
+                        { method: GET, resource: 'users', weight: 28, keys: 30 },
+                        { method: POST, resource: 'orders', weight: 12, keys: 1000, skew: 0 },
+                    ],
+                    phases: [phase('Warm-up', 6, 20), phase('Front page', 12, 60), phase('Cool-down', 6, 20)],
+                },
+            },
+        ],
+        palette: [CACHE, REST],
+        requirements: [],
+        sloP95Ms: 800,
+        budget: 290,
+    },
+    {
+        id: 'unreliable-hosts',
+        name: 'Unreliable Hosts',
+        chapter: 2,
+        description: 'Both backends will crash during the deploy. Keep the site up anyway.',
+        briefing:
+            'Ops warned you: the hosts behind your REST Services are unstable today. During the deploy REST 1 goes down for a few seconds, and later REST 2 does too. ' +
+            "Origin's random split keeps sending half the traffic to whichever backend is down. " +
+            'A Load Balancer sends each request to the least busy backend, and when a backend fails a request it retries it on the other one and stops using the failed backend for a while.',
+        teaches: ['load-balancing'],
+        uses: ['scale-out', 'cache'],
+        services: [
+            { type: ORIGIN, gridX: 0, gridY: 6 },
+            { type: REST, gridX: 7, gridY: 2 },
+            { type: REST, gridX: 7, gridY: 10 },
+            { type: CACHE, gridX: 11, gridY: 6, settings: { cacheSize: 'medium' } },
+            { type: DB, gridX: 15, gridY: 5 },
         ],
         connections: [
             { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
             { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 2, targetPortIndex: 0 },
             { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
             { sourceIndex: 2, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
+            { sourceIndex: 3, sourcePortIndex: 1, targetIndex: 4, targetPortIndex: 0 },
+        ],
+        traffic: [
+            {
+                originIndex: 0,
+                pattern: {
+                    requestsPerSecond: 30,
+                    distribution: [
+                        { method: GET, resource: 'products', weight: 60, keys: 40 },
+                        { method: GET, resource: 'users', weight: 28, keys: 30 },
+                        { method: POST, resource: 'orders', weight: 12, keys: 1000, skew: 0 },
+                    ],
+                    phases: [phase('Steady traffic', 26, 30)],
+                },
+            },
+        ],
+        outages: [
+            { serviceIndex: 1, atMs: 5000, durationMs: 6000 },
+            { serviceIndex: 2, atMs: 16000, durationMs: 4000 },
+        ],
+        palette: [CACHE, REST, LB],
+        limits: { [LB]: 1 },
+        requirements: [],
+        sloP95Ms: 800,
+        budget: 330,
+    },
+
+    // ── Chapter 3: Writes ────────────────────────────────────────────
+    {
+        id: 'order-rush',
+        name: 'Order Rush',
+        chapter: 3,
+        description: 'Holiday sale just went live. Orders are flooding in.',
+        briefing:
+            'The order rush has started and every POST and PUT waits on the Database, which also has to answer every read. ' +
+            'A Message Queue acknowledges a write at once and feeds it to the Database at a pace it can handle. ' +
+            'A queue can only promise "later", so a GET sent to it fails: use route rules on your connections so reads and writes take different paths. ' +
+            'Every acknowledged order must reach the Database before the run ends.',
+        teaches: ['async-writes'],
+        uses: [],
+        services: [
+            { type: ORIGIN, gridX: 0, gridY: 6 },
+            { type: REST, gridX: 4, gridY: 5 },
+            { type: DB, gridX: 15, gridY: 5 },
+        ],
+        connections: [
+            { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
+            { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 2, targetPortIndex: 0 },
+        ],
+        traffic: [
+            {
+                originIndex: 0,
+                pattern: {
+                    requestsPerSecond: 12,
+                    distribution: [
+                        { method: POST, resource: 'orders', weight: 50, keys: 1000, skew: 0 },
+                        { method: PUT, resource: 'inventory', weight: 25, keys: 200 },
+                        { method: GET, resource: 'products', weight: 18, keys: 30 },
+                        { method: GET, resource: 'users', weight: 7, keys: 20 },
+                    ],
+                    phases: [phase('Warm-up', 8, 12), phase('Order rush', 10, 30), phase('Cool-down', 10, 10)],
+                },
+            },
+        ],
+        palette: [CACHE, REST, LB, MQ],
+        limits: { [MQ]: 1 },
+        requirements: [NO_LOST_WRITES],
+        sloP95Ms: 800,
+        budget: 265,
+    },
+    {
+        id: 'flash-sale',
+        name: 'Flash Sale',
+        chapter: 3,
+        description: 'Browsing and buying peak at the same time. A queue alone will not save you.',
+        briefing:
+            'A flash sale doubles both browsing and buying for ten seconds. ' +
+            'A Message Queue smooths out bursts of writes, but it does not make the Database any faster: if the Database is busy answering reads, queued orders pile up and never get delivered. ' +
+            'Use what you have learned to keep reads and writes from competing for the same Database capacity.',
+        teaches: [],
+        uses: ['cache', 'async-writes'],
+        services: [
+            { type: ORIGIN, gridX: 0, gridY: 6 },
+            { type: REST, gridX: 4, gridY: 5 },
+            { type: DB, gridX: 15, gridY: 5 },
+        ],
+        connections: [
+            { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
+            { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 2, targetPortIndex: 0 },
+        ],
+        traffic: [
+            {
+                originIndex: 0,
+                pattern: {
+                    requestsPerSecond: 16,
+                    distribution: [
+                        { method: GET, resource: 'products', weight: 28, keys: 40 },
+                        { method: GET, resource: 'users', weight: 12, keys: 30 },
+                        { method: POST, resource: 'orders', weight: 45, keys: 1000, skew: 0 },
+                        { method: PUT, resource: 'inventory', weight: 15, keys: 200 },
+                    ],
+                    phases: [phase('Warm-up', 8, 16), phase('Flash sale', 10, 36), phase('Cool-down', 8, 16)],
+                },
+            },
+        ],
+        palette: [CACHE, REST, LB, MQ],
+        requirements: [NO_LOST_WRITES],
+        sloP95Ms: 800,
+        budget: 275,
+    },
+
+    // ── Chapter 4: The edge ──────────────────────────────────────────
+    {
+        id: 'scrapers',
+        name: 'Scrapers',
+        chapter: 4,
+        description: 'Bots are crawling the whole catalog. Real users are paying for it.',
+        briefing:
+            'A crowd of unauthenticated scrapers is crawling every product page (the grey packets). ' +
+            'They miss the Cache, push popular keys out of it, and use REST capacity your users need. ' +
+            'Scaling everything up would be expensive. An API Gateway authenticates requests at the edge and turns bots away before they cost anything. ' +
+            'The security review also asks for a single entry point: every request must enter through the Gateway.',
+        teaches: ['gateway-auth'],
+        uses: ['cache'],
+        services: [
+            { type: ORIGIN, gridX: 0, gridY: 6 },
+            { type: REST, gridX: 7, gridY: 5 },
+            { type: CACHE, gridX: 11, gridY: 3, settings: { cacheSize: 'medium' } },
+            { type: DB, gridX: 15, gridY: 5 },
+        ],
+        connections: [
+            { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
+            { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 2, targetPortIndex: 0 },
+            { sourceIndex: 2, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
+        ],
+        traffic: [
+            {
+                originIndex: 0,
+                pattern: {
+                    requestsPerSecond: 20,
+                    distribution: [
+                        { method: GET, resource: 'products', weight: 35, keys: 60 },
+                        { method: GET, resource: 'users', weight: 15, keys: 40 },
+                        { method: POST, resource: 'orders', weight: 10, keys: 1000, skew: 0 },
+                        { method: GET, resource: 'products', weight: 40, keys: 3000, skew: 0, bot: true },
+                    ],
+                    phases: [phase('Warm-up', 8, 20), phase('Crawl', 12, 50), phase('Cool-down', 6, 20)],
+                },
+            },
+        ],
+        palette: [CACHE, REST, LB, MQ, GW],
+        limits: { [GW]: 1 },
+        requirements: [requireTopology('Every request enters through the Gateway', onlyInto(ORIGIN, GW))],
+        sloP95Ms: 800,
+        budget: 330,
+    },
+    {
+        id: 'checkout',
+        name: 'Checkout',
+        chapter: 4,
+        description: 'Orders can wait in a queue. Payments cannot.',
+        briefing:
+            'Checkout traffic peaks: orders can be acknowledged and stored later, but a payment needs a confirmed answer, so a Message Queue rejects it like a read. ' +
+            'Route rules by method are not enough here, because orders and payments are both POSTs. ' +
+            'Select a connection and use its path rule to choose which resources may take it: send orders to the queue and keep payments on a path that answers.',
+        teaches: ['path-rules'],
+        uses: ['cache', 'async-writes'],
+        services: [
+            { type: ORIGIN, gridX: 0, gridY: 6 },
+            { type: GW, gridX: 3, gridY: 6 },
+            { type: REST, gridX: 7, gridY: 5 },
+            { type: DB, gridX: 15, gridY: 5 },
+        ],
+        connections: [
+            { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
+            { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 2, targetPortIndex: 0 },
+            { sourceIndex: 2, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
         ],
         traffic: [
             {
@@ -407,66 +381,90 @@ export const CHALLENGE_DEFINITIONS: ChallengeDefinition[] = [
                 pattern: {
                     requestsPerSecond: 15,
                     distribution: [
-                        { method: GET, resource: 'products', weight: 40 },
-                        { method: GET, resource: 'users', weight: 20 },
-                        { method: POST, resource: 'orders', weight: 20 },
-                        { method: PUT, resource: 'products', weight: 10 },
-                        { method: DELETE, resource: 'orders', weight: 10 },
+                        { method: GET, resource: 'products', weight: 32, keys: 40 },
+                        { method: GET, resource: 'users', weight: 13, keys: 30 },
+                        { method: POST, resource: 'orders', weight: 45, keys: 1000, skew: 0 },
+                        { method: POST, resource: 'payments', weight: 10, keys: 1000, skew: 0, sync: true },
                     ],
-                    phases: [phase('Warm-up', 6, 15), phase('Peak', 12, 36), phase('Cool-down', 6, 15)],
+                    phases: [phase('Warm-up', 8, 15), phase('Checkout peak', 12, 38), phase('Cool-down', 8, 12)],
                 },
             },
         ],
-        availableResources: [
-            { type: CACHE, count: 1 },
-            { type: MQ, count: 1 },
-        ],
-        stars: [
-            {
-                label: 'Both paths built',
-                conditions: [path(REST, CACHE, DB), path(REST, MQ, DB), noPath(REST, DB)],
-                thresholds: [metric('errorRate', '<', 20)],
-            },
-            {
-                label: 'Traffic split at the source',
-                conditions: [
-                    path(REST, CACHE, DB),
-                    path(REST, MQ, DB),
-                    noPath(REST, DB),
-                    filtered(ORIGIN, REST, READS),
-                    filtered(ORIGIN, REST, WRITES),
-                ],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 1500)],
-            },
-            {
-                label: 'Ruled end to end',
-                conditions: [
-                    path(REST, CACHE, DB),
-                    path(REST, MQ, DB),
-                    noPath(REST, DB),
-                    filtered(ORIGIN, REST, READS),
-                    filtered(ORIGIN, REST, WRITES),
-                    filtered(REST, CACHE, READS),
-                    filtered(REST, MQ, WRITES),
-                ],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 800)],
-            },
-        ],
+        palette: [CACHE, REST, LB, MQ, GW],
+        requirements: [NO_LOST_WRITES],
+        sloP95Ms: 800,
+        budget: 375,
     },
 
-    // ── Level 8: Full Stack ──────────────────────────────────────────
+    // ── Chapter 5: Failure under pressure ────────────────────────────
     {
-        id: 'level-8',
-        name: 'Full Stack',
-        description: 'Greenfield project. You have an Origin, a Database, and a blank canvas.',
+        id: 'retry-storm',
+        name: 'Retry Storm',
+        chapter: 5,
+        description: 'A TV ad sends a surge. Impatient clients retry, and retries make it worse.',
         briefing:
-            'New company, new system, and the investors want a demo in an hour. ' +
-            'All you have is an Origin generating traffic and a Database to persist it. ' +
-            'The palette has a Gateway for access control, a Load Balancer for scale, ' +
-            'two REST Services for business logic, a Cache for reads and a Message Queue for writes. ' +
-            'The launch peak is more than one backend can take. Build something you would be proud to put in production.',
+            'A TV ad sends a short, sharp surge of visitors. Clients give up on a request after 500 ms and retry it, up to three times. ' +
+            'When the backends fall behind, timed-out requests keep using capacity nobody is waiting for, and every retry adds more load: the system can stay overloaded long after the surge. ' +
+            'Select the Gateway and set a rate limit. Requests over the limit are rejected at once, cost nothing downstream, and their retries arrive later when there is room.',
+        teaches: ['rate-limiting'],
+        uses: ['gateway-auth', 'load-balancing', 'cache'],
         services: [
             { type: ORIGIN, gridX: 0, gridY: 6 },
+            { type: GW, gridX: 3, gridY: 6 },
+            { type: LB, gridX: 7, gridY: 6 },
+            { type: REST, gridX: 10, gridY: 3 },
+            { type: REST, gridX: 10, gridY: 9 },
+            { type: CACHE, gridX: 13, gridY: 3, settings: { cacheSize: 'medium' } },
+            { type: DB, gridX: 16, gridY: 5 },
+        ],
+        connections: [
+            { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
+            { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 2, targetPortIndex: 0 },
+            { sourceIndex: 2, sourcePortIndex: 1, targetIndex: 3, targetPortIndex: 0 },
+            { sourceIndex: 2, sourcePortIndex: 2, targetIndex: 4, targetPortIndex: 0 },
+            { sourceIndex: 3, sourcePortIndex: 1, targetIndex: 5, targetPortIndex: 0 },
+            { sourceIndex: 4, sourcePortIndex: 1, targetIndex: 5, targetPortIndex: 0 },
+            { sourceIndex: 5, sourcePortIndex: 1, targetIndex: 6, targetPortIndex: 0 },
+        ],
+        traffic: [
+            {
+                originIndex: 0,
+                pattern: {
+                    requestsPerSecond: 45,
+                    distribution: [
+                        { method: GET, resource: 'products', weight: 65, keys: 40 },
+                        { method: GET, resource: 'users', weight: 27, keys: 30 },
+                        { method: POST, resource: 'orders', weight: 8, keys: 1000, skew: 0 },
+                    ],
+                    phases: [phase('Normal', 8, 45), phase('TV ad', 1.5, 125), phase('Aftermath', 20, 45)],
+                    timeoutMs: 500,
+                    retries: 3,
+                    backoffMs: 400,
+                },
+            },
+        ],
+        palette: [CACHE, REST, LB, MQ, GW],
+        requirements: [],
+        sloP95Ms: 1500,
+        budget: 460,
+    },
+
+    // ── Chapter 6: Launch ────────────────────────────────────────────
+    {
+        id: 'launch-day',
+        name: 'Launch Day',
+        chapter: 6,
+        description: 'Greenfield launch. Everything you have learned, on one board.',
+        briefing:
+            'New product, launch day. You have an Origin, two REST Services, a Database and a budget. ' +
+            'Expect everything at once: popular pages and a long tail, orders that can wait and payments that cannot, scrapers, impatient clients, and REST 1 crashing during the cool-down. ' +
+            'Every request must enter through a Gateway and every acknowledged write must land. There is more than one good design.',
+        teaches: [],
+        uses: ['cache', 'cache-sizing', 'load-balancing', 'async-writes', 'gateway-auth', 'path-rules'],
+        services: [
+            { type: ORIGIN, gridX: 0, gridY: 6 },
+            { type: REST, gridX: 9, gridY: 2 },
+            { type: REST, gridX: 9, gridY: 10 },
             { type: DB, gridX: 17, gridY: 5 },
         ],
         connections: [],
@@ -474,47 +472,25 @@ export const CHALLENGE_DEFINITIONS: ChallengeDefinition[] = [
             {
                 originIndex: 0,
                 pattern: {
-                    requestsPerSecond: 15,
+                    requestsPerSecond: 20,
                     distribution: [
-                        { method: GET, resource: 'products', weight: 45 },
-                        { method: GET, resource: 'users', weight: 20 },
-                        { method: POST, resource: 'orders', weight: 20 },
-                        { method: PUT, resource: 'products', weight: 8 },
-                        { method: DELETE, resource: 'orders', weight: 7 },
+                        { method: GET, resource: 'products', weight: 37, keys: 300, skew: 1 },
+                        { method: GET, resource: 'users', weight: 13, keys: 100 },
+                        { method: POST, resource: 'orders', weight: 15, keys: 1000, skew: 0 },
+                        { method: POST, resource: 'payments', weight: 5, keys: 1000, skew: 0, sync: true },
+                        { method: GET, resource: 'products', weight: 30, keys: 3000, skew: 0, bot: true },
                     ],
-                    phases: [phase('Warm-up', 6, 15), phase('Launch', 12, 55), phase('Cool-down', 6, 15)],
+                    phases: [phase('Warm-up', 6, 20), phase('Launch', 12, 56), phase('Cool-down', 8, 20)],
+                    timeoutMs: 1500,
+                    retries: 1,
+                    backoffMs: 500,
                 },
             },
         ],
-        availableResources: [
-            { type: GW, count: 1 },
-            { type: LB, count: 1 },
-            { type: REST, count: 2 },
-            { type: CACHE, count: 1 },
-            { type: MQ, count: 1 },
-        ],
-        stars: [
-            {
-                label: 'Minimal demo',
-                conditions: [path(ORIGIN, GW, REST, DB), noPath(ORIGIN, GW, LB)],
-                thresholds: [metric('throughput', '>=', 15)],
-            },
-            {
-                label: 'Use everything',
-                conditions: [paths(2, ORIGIN, GW, LB, REST), path(REST, CACHE, DB), path(REST, MQ, DB)],
-                thresholds: [metric('errorRate', '<', 20)],
-            },
-            {
-                label: 'Production ready',
-                conditions: [
-                    paths(2, ORIGIN, GW, LB, REST),
-                    path(REST, CACHE, DB),
-                    path(REST, MQ, DB),
-                    filtered(REST, CACHE, READS),
-                    filtered(REST, MQ, WRITES),
-                ],
-                thresholds: [metric('errorRate', '<', 1), metric('p95Latency', '<', 1000)],
-            },
-        ],
+        outages: [{ serviceIndex: 1, atMs: 19000, durationMs: 4000 }],
+        palette: [CACHE, REST, LB, MQ, GW],
+        requirements: [requireTopology('Every request enters through a Gateway', onlyInto(ORIGIN, GW)), NO_LOST_WRITES],
+        sloP95Ms: 1000,
+        budget: 470,
     },
 ];

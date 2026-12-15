@@ -1,13 +1,20 @@
 import { computed, Injectable, inject, signal } from '@angular/core';
 import { GameStateService } from '../game/game-state.service';
+import type { ServiceType } from '../game/service-types.config';
 import { seedFromString } from '../game/sim-random';
 import type { SimOutage } from '../game/sim-types';
 import { TickEngineService } from '../game/tick-engine.service';
 import { CHALLENGE_PROGRESS_VERSION, StorageKeys, StorageService } from '../storage/storage.service';
 import { sanitizeProgress } from '../storage/storage-schema';
-import type { ChallengeDefinition, ChallengeProgress, ChallengeProgressEntry, DeployResult } from './challenge.model';
+import type {
+    ChallengeDefinition,
+    ChallengeProgress,
+    ChallengeProgressEntry,
+    DeployResult,
+    RequirementResult,
+} from './challenge.model';
 import { CHALLENGE_DEFINITIONS } from './challenge-definitions';
-import { buildChallengeSetup, scoreDeploy, topologyTier } from './challenge-evaluation';
+import { buildChallengeSetup, scoreDeploy, topologyRequirements } from './challenge-evaluation';
 
 /** Build: the player edits the board under baseline traffic. Deploying: scripted run, board locked. */
 export type ChallengePhase = 'build' | 'deploying' | 'results';
@@ -25,19 +32,24 @@ export class ChallengeService {
     readonly lastResult = signal<DeployResult | null>(null);
     readonly progress = signal<ChallengeProgress>(this.loadProgress());
 
-    /** Highest star tier (0-3) whose topology the current board matches. Deploy decides the real stars. */
-    readonly topologyStars = computed(() => {
+    /** Live status of the level's board-shape requirements. Deploy checks them again with the metric ones. */
+    readonly liveRequirements = computed<RequirementResult[]>(() => {
         const challenge = this.activeChallenge();
-        if (!challenge) return 0;
-        return topologyTier(challenge, {
+        if (!challenge) return [];
+        return topologyRequirements(challenge, {
             services: this.gameState.services(),
             connections: this.gameState.connections(),
         });
     });
-    /** @deprecated Use `topologyStars`; this alias remains for existing challenge fixtures. */
-    readonly starStatus = computed<[boolean, boolean, boolean]>(() => {
-        const stars = this.topologyStars();
-        return [stars >= 1, stars >= 2, stars >= 3];
+
+    /** What the palette offers in the active level: its palette, with limits where the level sets them */
+    readonly availableResources = computed<{ type: ServiceType; count: number }[] | null>(() => {
+        const challenge = this.activeChallenge();
+        if (!challenge) return null;
+        return challenge.palette.map((type) => ({
+            type,
+            count: challenge.limits?.[type] ?? Number.POSITIVE_INFINITY,
+        }));
     });
 
     // ── Private State ──────────────────────────────────────────────────

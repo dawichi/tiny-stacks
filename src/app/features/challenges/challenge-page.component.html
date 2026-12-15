@@ -48,8 +48,7 @@
 
       @if (phase() === 'build') {
         <p class="mb-2 text-xs leading-relaxed text-slate-600">
-          The board runs at baseline traffic while you build. Current topology matches up to
-          <strong>{{ topologyStars() }} of 3 stars</strong>. Deploy to score it under the full traffic scenario.
+          The board runs at baseline traffic while you build. Deploy to score it under the full traffic scenario.
         </p>
         <div class="mb-3 grid grid-cols-2 gap-2 text-[10px] text-slate-600">
           <span>{{ metrics().throughput | number: '1.0-1' }} req/s</span>
@@ -108,7 +107,7 @@
 
         <h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-600">Star goals</h3>
         <div class="mb-6 flex flex-col gap-2">
-          @for (star of challenge()?.stars ?? []; track $index) {
+          @for (star of starDetails(); track $index) {
             <div class="flex items-start gap-2 text-sm text-slate-600">
               <lucide-icon [img]="StarIcon" [size]="14" class="mt-0.5 shrink-0 text-slate-300" />
               <span>{{ star.label }}</span>

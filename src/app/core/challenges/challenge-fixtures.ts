@@ -6,7 +6,7 @@ import {
     createServiceId,
     GRID_CONFIG,
 } from '../game/game-state.service';
-import { getServiceConfig, PortDirection, ServiceType } from '../game/service-types.config';
+import { getServiceConfig, PortDirection, type ServiceSettings, ServiceType } from '../game/service-types.config';
 import { seedFromString } from '../game/sim-random';
 import { type RequestMethod, WRITE_METHODS } from '../game/sim-types';
 import { Simulation } from '../game/simulation';
@@ -15,8 +15,13 @@ import { CHALLENGE_DEFINITIONS } from './challenge-definitions';
 import { buildChallengeSetup, scoreDeploy } from './challenge-evaluation';
 
 /**
- * Reference solutions for every level, as data: a list of edits applied to the level's initial board.
- * Tests deploy each one and assert the exact star count (see `challenge-levels.spec.ts`).
+ * Reference boards for every level, as data: lists of edits applied to the level's starting board.
+ * `balance.spec.ts` deploys each one and checks the level is balanced (see the ADR 0001 rules):
+ *
+ * - the starting board does not meet the SLO (at most 1 star);
+ * - every `withoutConcept` board (the best attempts that skip the level's lesson) earns at most 1 star;
+ * - `intended` earns 3 stars with margin, on the level seed and on other seeds;
+ * - `overbuilt` (throwing more hardware at it) meets the SLO but goes over budget.
  *
  * Services are referenced by their index in the level definition, or by the name given when placed.
  */
@@ -24,219 +29,232 @@ type Ref = number | string;
 
 export type FixtureOp =
     | { place: ServiceType; as: string; at: [number, number] }
-    | { connect: [Ref, Ref]; methods?: readonly RequestMethod[]; fromPort?: number }
+    | {
+          connect: [Ref, Ref];
+          methods?: readonly RequestMethod[];
+          resources?: readonly string[];
+          fromPort?: number;
+      }
     | { disconnect: [Ref, Ref] }
-    | { rule: [Ref, Ref]; methods: readonly RequestMethod[] };
+    | { rule: [Ref, Ref]; methods: readonly RequestMethod[]; resources?: readonly string[] }
+    | { settings: Ref; value: ServiceSettings };
 
 export interface LevelFixtures {
-    oneStar: FixtureOp[];
-    twoStars: FixtureOp[];
-    threeStars: FixtureOp[];
+    withoutConcept: FixtureOp[][];
+    intended: FixtureOp[];
+    overbuilt: FixtureOp[];
 }
 
 const GET_ONLY = ['GET'] as readonly RequestMethod[];
 const WRITES = WRITE_METHODS;
 
+/** Shared building blocks */
+const cacheReads = (from: Ref, db: Ref, at: [number, number]): FixtureOp[] => [
+    { place: ServiceType.CACHE, as: 'cache', at },
+    { connect: [from, 'cache'], methods: GET_ONLY },
+    { connect: ['cache', db] },
+];
+const queueWrites = (from: Ref, db: Ref, at: [number, number]): FixtureOp[] => [
+    { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at },
+    { connect: [from, 'mq'], methods: WRITES },
+    { connect: ['mq', db] },
+];
+
+const UNRELIABLE_LB: FixtureOp[] = [
+    { place: ServiceType.LOAD_BALANCER, as: 'lb', at: [3, 6] },
+    { disconnect: [0, 1] },
+    { disconnect: [0, 2] },
+    { connect: [0, 'lb'] },
+    { connect: ['lb', 1], fromPort: 1 },
+    { connect: ['lb', 2], fromPort: 2 },
+];
+
+const FLASH_SALE_BOTH: FixtureOp[] = [
+    ...cacheReads(1, 2, [9, 3]),
+    ...queueWrites(1, 2, [9, 8]),
+    { disconnect: [1, 2] },
+];
+
+const SCRAPERS_GATEWAY: FixtureOp[] = [
+    { place: ServiceType.API_GATEWAY, as: 'gw', at: [3, 6] },
+    { disconnect: [0, 1] },
+    { connect: [0, 'gw'] },
+    { connect: ['gw', 1] },
+];
+
+const CHECKOUT_PATHS: FixtureOp[] = [
+    { place: ServiceType.CACHE, as: 'cache', at: [11, 3] },
+    { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [11, 8] },
+    { connect: [2, 'cache'], resources: ['products', 'users', 'payments'] },
+    { connect: ['cache', 3] },
+    { connect: [2, 'mq'], resources: ['orders'] },
+    { connect: ['mq', 3] },
+    { disconnect: [2, 3] },
+];
+
+const RETRY_RATE_LIMIT: FixtureOp[] = [{ settings: 1, value: { rateLimit: 70 } }];
+
+const LAUNCH_PATHS = ['products', 'users', 'payments'];
+const LAUNCH_INTENDED: FixtureOp[] = [
+    { place: ServiceType.API_GATEWAY, as: 'gw', at: [3, 6] },
+    { place: ServiceType.LOAD_BALANCER, as: 'lb', at: [6, 6] },
+    { place: ServiceType.CACHE, as: 'cache', at: [12, 3] },
+    { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [12, 8] },
+    { settings: 'cache', value: { cacheSize: 'medium' } },
+    { connect: [0, 'gw'] },
+    { connect: ['gw', 'lb'] },
+    { connect: ['lb', 1], fromPort: 1 },
+    { connect: ['lb', 2], fromPort: 2 },
+    { connect: [1, 'cache'], resources: LAUNCH_PATHS },
+    { connect: [2, 'cache'], resources: LAUNCH_PATHS },
+    { connect: ['cache', 3] },
+    { connect: [1, 'mq'], resources: ['orders'] },
+    { connect: [2, 'mq'], resources: ['orders'] },
+    { connect: ['mq', 3] },
+];
+
 export const LEVEL_FIXTURES: Record<string, LevelFixtures> = {
-    'level-1': {
-        oneStar: [
-            { place: ServiceType.CACHE, as: 'cache', at: [9, 3] },
-            { connect: [1, 'cache'] },
-            { connect: ['cache', 2] },
-        ],
-        twoStars: [
+    'hot-reads': {
+        withoutConcept: [[]],
+        intended: [
             { place: ServiceType.CACHE, as: 'cache', at: [9, 3] },
             { connect: [1, 'cache'] },
             { connect: ['cache', 2] },
             { disconnect: [1, 2] },
         ],
-        threeStars: [
+        overbuilt: [
             { place: ServiceType.CACHE, as: 'cache', at: [9, 3] },
-            { connect: [1, 'cache'], methods: GET_ONLY },
+            { settings: 'cache', value: { cacheSize: 'large' } },
+            { connect: [1, 'cache'] },
             { connect: ['cache', 2] },
-            { rule: [1, 2], methods: WRITES },
+            { disconnect: [1, 2] },
         ],
     },
-    'level-2': {
-        oneStar: [{ connect: [0, 2] }],
-        twoStars: [
-            { place: ServiceType.LOAD_BALANCER, as: 'lb', at: [5, 6] },
-            { connect: [0, 'lb'] },
-            { connect: ['lb', 1] },
-            { connect: ['lb', 2], fromPort: 2 },
+    'long-tail': {
+        withoutConcept: [[]],
+        intended: [{ settings: 2, value: { cacheSize: 'medium' } }],
+        overbuilt: [{ settings: 2, value: { cacheSize: 'large' } }],
+    },
+    'scale-out': {
+        withoutConcept: [[{ settings: 2, value: { cacheSize: 'large' } }]],
+        intended: [
+            { place: ServiceType.REST_SERVICE, as: 'rest2', at: [4, 9] },
+            { connect: [0, 'rest2'] },
+            { connect: ['rest2', 2] },
         ],
-        threeStars: [
-            { place: ServiceType.LOAD_BALANCER, as: 'lb', at: [5, 6] },
-            { disconnect: [0, 1] },
-            { connect: [0, 'lb'] },
-            { connect: ['lb', 1] },
-            { connect: ['lb', 2], fromPort: 2 },
+        overbuilt: [
+            { place: ServiceType.REST_SERVICE, as: 'rest2', at: [4, 9] },
+            { place: ServiceType.REST_SERVICE, as: 'rest3', at: [7, 9] },
+            { connect: [0, 'rest2'] },
+            { connect: ['rest2', 2] },
+            { connect: [0, 'rest3'] },
+            { connect: ['rest3', 2] },
         ],
     },
-    'level-3': {
-        oneStar: [{ disconnect: [1, 3] }],
-        twoStars: [{ rule: [1, 3], methods: WRITES }],
-        threeStars: [
-            { rule: [1, 3], methods: WRITES },
-            { rule: [1, 2], methods: GET_ONLY },
+    'unreliable-hosts': {
+        withoutConcept: [
+            [
+                { place: ServiceType.REST_SERVICE, as: 'rest3', at: [7, 6] },
+                { connect: [0, 'rest3'] },
+                { connect: ['rest3', 3] },
+            ],
+        ],
+        intended: UNRELIABLE_LB,
+        overbuilt: [
+            ...UNRELIABLE_LB,
+            { place: ServiceType.REST_SERVICE, as: 'rest3', at: [7, 6] },
+            { connect: ['lb', 'rest3'], fromPort: 1 },
+            { connect: ['rest3', 3] },
         ],
     },
-    'level-4': {
-        oneStar: [
-            { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [9, 1] },
-            { connect: [1, 'mq'] },
-            { connect: ['mq', 2] },
-        ],
-        twoStars: [
-            { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [9, 1] },
-            { connect: [1, 'mq'], methods: WRITES },
-            { connect: ['mq', 2] },
-        ],
-        threeStars: [
-            { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [9, 1] },
-            { connect: [1, 'mq'], methods: WRITES },
-            { connect: ['mq', 2] },
-            { rule: [1, 2], methods: GET_ONLY },
+    'order-rush': {
+        withoutConcept: [[...cacheReads(1, 2, [9, 3]), { rule: [1, 2], methods: WRITES }]],
+        intended: [...queueWrites(1, 2, [9, 8]), { rule: [1, 2], methods: GET_ONLY }],
+        overbuilt: [
+            ...queueWrites(1, 2, [9, 8]),
+            ...cacheReads(1, 2, [9, 3]),
+            { settings: 'cache', value: { cacheSize: 'large' } },
+            { disconnect: [1, 2] },
         ],
     },
-    'level-5': {
-        oneStar: [
-            { place: ServiceType.API_GATEWAY, as: 'gw', at: [3, 2] },
-            { connect: [0, 'gw'] },
-            { connect: ['gw', 1] },
+    'flash-sale': {
+        withoutConcept: [
+            [...queueWrites(1, 2, [9, 8]), { rule: [1, 2], methods: GET_ONLY }],
+            [...cacheReads(1, 2, [9, 3]), { rule: [1, 2], methods: WRITES }],
         ],
-        twoStars: [
-            { place: ServiceType.API_GATEWAY, as: 'gw', at: [3, 2] },
-            { disconnect: [0, 1] },
-            { connect: [0, 'gw'] },
-            { connect: ['gw', 1] },
+        intended: FLASH_SALE_BOTH,
+        overbuilt: [...FLASH_SALE_BOTH, { settings: 'cache', value: { cacheSize: 'large' } }],
+    },
+    scrapers: {
+        withoutConcept: [
+            [
+                { settings: 2, value: { cacheSize: 'large' } },
+                { place: ServiceType.REST_SERVICE, as: 'rest2', at: [7, 9] },
+                { connect: [0, 'rest2'] },
+                { connect: ['rest2', 2] },
+            ],
         ],
-        threeStars: [
-            { place: ServiceType.API_GATEWAY, as: 'gw', at: [3, 2] },
-            { place: ServiceType.CACHE, as: 'cache', at: [11, 2] },
-            { disconnect: [0, 1] },
-            { connect: [0, 'gw'] },
-            { connect: ['gw', 1] },
-            { connect: [1, 'cache'], methods: GET_ONLY },
-            { connect: ['cache', 2] },
-            { rule: [1, 2], methods: WRITES },
+        intended: SCRAPERS_GATEWAY,
+        overbuilt: [...SCRAPERS_GATEWAY, { settings: 2, value: { cacheSize: 'large' } }],
+    },
+    checkout: {
+        withoutConcept: [[...cacheReads(2, 3, [11, 3]), ...queueWrites(2, 3, [11, 8]), { disconnect: [2, 3] }]],
+        intended: CHECKOUT_PATHS,
+        overbuilt: [...CHECKOUT_PATHS, { settings: 'cache', value: { cacheSize: 'large' } }],
+    },
+    'retry-storm': {
+        // Hoping the retries sort it out: the storm keeps the system overloaded after the surge
+        withoutConcept: [[]],
+        intended: RETRY_RATE_LIMIT,
+        // A third backend absorbs the surge without a limit, at a higher price
+        overbuilt: [
+            { place: ServiceType.REST_SERVICE, as: 'rest3', at: [10, 6] },
+            { connect: [2, 'rest3'], fromPort: 1 },
+            { connect: ['rest3', 5] },
         ],
     },
-    'level-6': {
-        oneStar: [
-            { place: ServiceType.LOAD_BALANCER, as: 'lb', at: [4, 6] },
-            { connect: [0, 'lb'] },
-            { connect: ['lb', 1] },
-            { connect: ['lb', 2], fromPort: 2 },
+    'launch-day': {
+        withoutConcept: [
+            // No Cache: every read reaches the Database
+            [
+                { place: ServiceType.API_GATEWAY, as: 'gw', at: [3, 6] },
+                { place: ServiceType.LOAD_BALANCER, as: 'lb', at: [6, 6] },
+                { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [12, 8] },
+                { connect: [0, 'gw'] },
+                { connect: ['gw', 'lb'] },
+                { connect: ['lb', 1], fromPort: 1 },
+                { connect: ['lb', 2], fromPort: 2 },
+                { connect: [1, 3], resources: LAUNCH_PATHS },
+                { connect: [2, 3], resources: LAUNCH_PATHS },
+                { connect: [1, 'mq'], resources: ['orders'] },
+                { connect: [2, 'mq'], resources: ['orders'] },
+                { connect: ['mq', 3] },
+            ],
+            // No Load Balancer: Origin's random split keeps hitting REST 1 while it is down
+            [
+                { place: ServiceType.API_GATEWAY, as: 'gw', at: [3, 6] },
+                { place: ServiceType.CACHE, as: 'cache', at: [12, 3] },
+                { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [12, 8] },
+                { settings: 'cache', value: { cacheSize: 'medium' } },
+                { connect: [0, 'gw'] },
+                { connect: ['gw', 1] },
+                { connect: ['gw', 2] },
+                { connect: [1, 'cache'], resources: LAUNCH_PATHS },
+                { connect: [2, 'cache'], resources: LAUNCH_PATHS },
+                { connect: ['cache', 3] },
+                { connect: [1, 'mq'], resources: ['orders'] },
+                { connect: [2, 'mq'], resources: ['orders'] },
+                { connect: ['mq', 3] },
+            ],
         ],
-        twoStars: [
-            { place: ServiceType.LOAD_BALANCER, as: 'lb', at: [4, 6] },
-            { place: ServiceType.CACHE, as: 'cache', at: [13, 4] },
-            { connect: [0, 'lb'] },
-            { connect: ['lb', 1] },
-            { connect: ['lb', 2], fromPort: 2 },
-            { connect: [1, 'cache'] },
-            { connect: [2, 'cache'] },
-            { connect: ['cache', 3] },
-            { disconnect: [1, 3] },
-            { disconnect: [2, 3] },
-        ],
-        threeStars: [
-            { place: ServiceType.LOAD_BALANCER, as: 'lb', at: [4, 6] },
-            { place: ServiceType.CACHE, as: 'cache', at: [13, 4] },
-            { connect: [0, 'lb'] },
-            { connect: ['lb', 1] },
-            { connect: ['lb', 2], fromPort: 2 },
-            { connect: [1, 'cache'], methods: GET_ONLY },
-            { connect: [2, 'cache'], methods: GET_ONLY },
-            { connect: ['cache', 3] },
-            { rule: [1, 3], methods: WRITES },
-            { rule: [2, 3], methods: WRITES },
-        ],
-    },
-    'level-7': {
-        oneStar: [
-            { place: ServiceType.CACHE, as: 'cache', at: [10, 3] },
-            { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [10, 9] },
-            { disconnect: [1, 3] },
-            { disconnect: [2, 3] },
-            { connect: [1, 'cache'] },
-            { connect: [2, 'cache'] },
-            { connect: ['cache', 3] },
-            { connect: [2, 'mq'] },
-            { connect: ['mq', 3] },
-        ],
-        twoStars: [
-            { place: ServiceType.CACHE, as: 'cache', at: [10, 3] },
-            { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [10, 9] },
-            { disconnect: [1, 3] },
-            { disconnect: [2, 3] },
-            { connect: [1, 'cache'] },
-            { connect: [2, 'cache'] },
-            { connect: ['cache', 3] },
-            { connect: [2, 'mq'] },
-            { connect: ['mq', 3] },
-            { rule: [0, 1], methods: GET_ONLY },
-            { rule: [0, 2], methods: WRITES },
-        ],
-        threeStars: [
-            { place: ServiceType.CACHE, as: 'cache', at: [10, 3] },
-            { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [10, 9] },
-            { disconnect: [1, 3] },
-            { disconnect: [2, 3] },
-            { connect: [1, 'cache'], methods: GET_ONLY },
-            { connect: [2, 'cache'] },
-            { connect: ['cache', 3] },
-            { connect: [2, 'mq'], methods: WRITES },
-            { connect: ['mq', 3] },
-            { rule: [0, 1], methods: GET_ONLY },
-            { rule: [0, 2], methods: WRITES },
-            { rule: [2, 'cache'], methods: GET_ONLY },
-        ],
-    },
-    'level-8': {
-        oneStar: [
-            { place: ServiceType.API_GATEWAY, as: 'gw', at: [3, 6] },
-            { place: ServiceType.REST_SERVICE, as: 'rest1', at: [10, 3] },
-            { connect: [0, 'gw'] },
-            { connect: ['gw', 'rest1'] },
-            { connect: ['rest1', 1] },
-        ],
-        twoStars: [
-            { place: ServiceType.API_GATEWAY, as: 'gw', at: [3, 6] },
-            { place: ServiceType.LOAD_BALANCER, as: 'lb', at: [7, 6] },
-            { place: ServiceType.REST_SERVICE, as: 'rest1', at: [10, 3] },
-            { place: ServiceType.REST_SERVICE, as: 'rest2', at: [10, 10] },
-            { place: ServiceType.CACHE, as: 'cache', at: [13, 2] },
-            { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [13, 9] },
-            { connect: [0, 'gw'] },
-            { connect: ['gw', 'lb'] },
-            { connect: ['lb', 'rest1'] },
-            { connect: ['lb', 'rest2'], fromPort: 2 },
-            { connect: ['rest1', 'cache'] },
-            { connect: ['rest1', 'mq'] },
-            { connect: ['rest2', 'cache'] },
-            { connect: ['rest2', 'mq'] },
-            { connect: ['cache', 1] },
-            { connect: ['mq', 1] },
-        ],
-        threeStars: [
-            { place: ServiceType.API_GATEWAY, as: 'gw', at: [3, 6] },
-            { place: ServiceType.LOAD_BALANCER, as: 'lb', at: [7, 6] },
-            { place: ServiceType.REST_SERVICE, as: 'rest1', at: [10, 3] },
-            { place: ServiceType.REST_SERVICE, as: 'rest2', at: [10, 10] },
-            { place: ServiceType.CACHE, as: 'cache', at: [13, 2] },
-            { place: ServiceType.MESSAGE_QUEUE, as: 'mq', at: [13, 9] },
-            { connect: [0, 'gw'] },
-            { connect: ['gw', 'lb'] },
-            { connect: ['lb', 'rest1'] },
-            { connect: ['lb', 'rest2'], fromPort: 2 },
-            { connect: ['rest1', 'cache'], methods: GET_ONLY },
-            { connect: ['rest1', 'mq'], methods: WRITES },
-            { connect: ['rest2', 'cache'], methods: GET_ONLY },
-            { connect: ['rest2', 'mq'], methods: WRITES },
-            { connect: ['cache', 1] },
-            { connect: ['mq', 1] },
+        intended: LAUNCH_INTENDED,
+        overbuilt: [
+            ...LAUNCH_INTENDED,
+            { settings: 'cache', value: { cacheSize: 'large' } },
+            { place: ServiceType.REST_SERVICE, as: 'rest3', at: [9, 6] },
+            { connect: ['lb', 'rest3'], fromPort: 1 },
+            { connect: ['rest3', 'cache'], resources: LAUNCH_PATHS },
+            { connect: ['rest3', 'mq'], resources: ['orders'] },
         ],
     },
 };
@@ -247,7 +265,7 @@ function firstPort(type: ServiceType, accepts: (d: PortDirection) => boolean): n
     return index;
 }
 
-/** Apply fixture edits to a board, enforcing the same rules as the game (and the level's palette) */
+/** Apply fixture edits to a board, enforcing the same rules as the game (and the level's palette and limits) */
 export function applyFixture(def: ChallengeDefinition, board: Board, serviceIds: string[], ops: FixtureOp[]): Board {
     let services = [...board.services];
     let connections = [...board.connections];
@@ -271,12 +289,24 @@ export function applyFixture(def: ChallengeDefinition, board: Board, serviceIds:
         if (!conn) throw new Error(`Fixture: no connection ${from} -> ${to}`);
         return conn;
     };
+    const filterOf = (methods?: readonly RequestMethod[], resources?: readonly string[], weight = 100) =>
+        methods || resources
+            ? {
+                  filter: {
+                      methods: [...(methods ?? [])],
+                      weight,
+                      ...(resources ? { resources: [...resources] } : {}),
+                  },
+              }
+            : {};
 
     for (const op of ops) {
         if ('place' in op) {
+            if (!def.palette.includes(op.place)) throw new Error(`Fixture: ${def.id} palette has no ${op.place}`);
             const used = (placed.get(op.place) ?? 0) + 1;
-            const allowed = def.availableResources.find((r) => r.type === op.place)?.count ?? 0;
-            if (used > allowed) throw new Error(`Fixture: ${def.id} has no ${op.place} left`);
+            if (used > (def.limits?.[op.place] ?? Number.POSITIVE_INFINITY)) {
+                throw new Error(`Fixture: ${def.id} has no ${op.place} left`);
+            }
             if (!canPlaceOnBoard(services, GRID_CONFIG, op.place, op.at[0], op.at[1])) {
                 throw new Error(`Fixture: cannot place ${op.place} at ${op.at}`);
             }
@@ -298,26 +328,35 @@ export function applyFixture(def: ChallengeDefinition, board: Board, serviceIds:
             if (!canConnectOnBoard(services, connections, source, target)) {
                 throw new Error(`Fixture: cannot connect ${op.connect[0]} -> ${op.connect[1]}`);
             }
-            const filter = op.methods ? { methods: [...op.methods], weight: 100 } : undefined;
-            connections = [...connections, { id: createConnectionId(), source, target, ...(filter ? { filter } : {}) }];
+            connections = [
+                ...connections,
+                { id: createConnectionId(), source, target, ...filterOf(op.methods, op.resources) },
+            ];
         } else if ('disconnect' in op) {
             const conn = between(op.disconnect[0], op.disconnect[1]);
             connections = connections.filter((c) => c !== conn);
-        } else {
+        } else if ('rule' in op) {
             const conn = between(op.rule[0], op.rule[1]);
             connections = connections.map((c) =>
-                c === conn ? { ...c, filter: { methods: [...op.methods], weight: c.filter?.weight ?? 100 } } : c,
+                c === conn ? { ...c, ...filterOf(op.methods, op.resources, c.filter?.weight ?? 100) } : c,
             );
+        } else {
+            const id = resolve(op.settings);
+            services = services.map((s) => (s.id === id ? { ...s, settings: { ...s.settings, ...op.value } } : s));
         }
     }
     return { services, connections };
 }
 
 /** Deploy a board for a level exactly as the game does, and score it */
-export function deployLevel(def: ChallengeDefinition, ops: FixtureOp[] = []): DeployResult {
+export function deployLevel(
+    def: ChallengeDefinition,
+    ops: FixtureOp[] = [],
+    seed = seedFromString(def.id),
+): DeployResult {
     const setup = buildChallengeSetup(def);
     const board = applyFixture(def, setup.board, setup.serviceIds, ops);
-    const sim = new Simulation(seedFromString(def.id));
+    const sim = new Simulation(seed);
     sim.setTraffic(setup.traffic);
     sim.startRun(setup.outages);
     const stepMs = 1000 / 60;

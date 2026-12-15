@@ -6,8 +6,10 @@ import type {
     ConditionOperator,
     DeployResult,
     MetricCondition,
+    RequirementResult,
     TopologyCondition,
 } from './challenge.model';
+import { starTiers } from './challenge-conditions';
 
 /**
  * Pure challenge rules: building a level's board, checking topology, scoring a deploy run.
@@ -37,18 +39,28 @@ export function buildChallengeSetup(def: ChallengeDefinition): ChallengeSetup {
         type: svc.type,
         gridX: svc.gridX,
         gridY: svc.gridY,
+        ...(svc.settings ? { settings: { ...svc.settings } } : {}),
     }));
     const connections = def.connections.map((conn) => ({
         id: createConnectionId(),
         source: { serviceId: getServiceId(conn.sourceIndex, 'connection source'), portIndex: conn.sourcePortIndex },
         target: { serviceId: getServiceId(conn.targetIndex, 'connection target'), portIndex: conn.targetPortIndex },
-        ...(conn.filter ? { filter: { ...conn.filter, methods: [...conn.filter.methods] } } : {}),
+        ...(conn.filter
+            ? {
+                  filter: {
+                      ...conn.filter,
+                      methods: [...conn.filter.methods],
+                      ...(conn.filter.resources ? { resources: [...conn.filter.resources] } : {}),
+                  },
+              }
+            : {}),
     }));
     const traffic = new Map(def.traffic.map((t) => [getServiceId(t.originIndex, 'traffic origin'), t.pattern]));
     const outages = (def.outages ?? []).map((o) => ({
         serviceId: getServiceId(o.serviceIndex, 'outage'),
         atMs: o.atMs,
         durationMs: o.durationMs,
+        ...(o.slowdown !== undefined ? { slowdown: o.slowdown } : {}),
     }));
     return { board: { services, connections }, serviceIds, traffic, outages };
 }
@@ -93,6 +105,15 @@ export function hasFilteredHop(board: Board, path: ServiceType[], methods: Reque
     });
 }
 
+/** Every connection out of a `path[0]` service ends at a `path[1]` service, and at least one exists */
+export function allEdgesTo(board: Board, path: ServiceType[]): boolean {
+    const [sourceType, targetType] = path;
+    if (sourceType === undefined || targetType === undefined) return false;
+    const byId = new Map(board.services.map((s) => [s.id, s]));
+    const edges = board.connections.filter((c) => byId.get(c.source.serviceId)?.type === sourceType);
+    return edges.length > 0 && edges.every((c) => byId.get(c.target.serviceId)?.type === targetType);
+}
+
 export function compare(value: number, operator: ConditionOperator, target: number): boolean {
     switch (operator) {
         case '>=':
@@ -118,20 +139,18 @@ export function topologyPasses(board: Board, cond: TopologyCondition): boolean {
             return countPaths(board, cond.path) === 0;
         case 'filteredPathExists':
             return hasFilteredHop(board, cond.path, cond.requiredMethods ?? []);
+        case 'allEdgesTo':
+            return allEdgesTo(board, cond.path);
         default:
             return false;
     }
 }
 
-/**
- * Highest star tier (1-3) whose topology the board matches, or 0.
- * Hierarchical: ★3 is checked first; matching it implies the lower tiers.
- */
-export function topologyTier(def: ChallengeDefinition, board: Board): number {
-    for (let tier = def.stars.length; tier >= 1; tier--) {
-        if (def.stars[tier - 1]?.conditions.every((cond) => topologyPasses(board, cond))) return tier;
-    }
-    return 0;
+/** Live status of the topology requirements while the player builds (metric requirements need a deploy) */
+export function topologyRequirements(def: ChallengeDefinition, board: Board): RequirementResult[] {
+    return def.requirements
+        .filter((r) => r.kind === 'topology')
+        .map((r) => ({ label: r.label, passed: topologyPasses(board, r.condition) }));
 }
 
 // ── Deploy Scoring ───────────────────────────────────────────────────
@@ -141,14 +160,19 @@ export function metricPasses(summary: RunSummary, cond: MetricCondition): boolea
 }
 
 /**
- * Stars for a deploy run: the highest tier, up to the board's topology tier,
- * whose thresholds the run met. A ★3 topology that misses ★3 thresholds can still earn ★2.
+ * Stars for a deploy run. Every requirement must hold; then the stars are the highest tier whose
+ * thresholds the run met (tiers are cumulative: ★3 implies ★2 implies ★1).
  */
 export function scoreDeploy(def: ChallengeDefinition, board: Board, summary: RunSummary): DeployResult {
-    const maxTier = topologyTier(def, board);
-    const tiers = def.stars.map((tier, i) => ({
+    const requirements: RequirementResult[] = def.requirements.map((r) =>
+        r.kind === 'topology'
+            ? { label: r.label, passed: topologyPasses(board, r.condition) }
+            : { label: r.label, passed: metricPasses(summary, r.condition), actual: summary[r.condition.metric] },
+    );
+    const requirementsPassed = requirements.every((r) => r.passed);
+
+    const tiers = starTiers(def.sloP95Ms, def.budget).map((tier) => ({
         label: tier.label,
-        topologyPassed: i + 1 <= maxTier,
         thresholds: tier.thresholds.map((condition) => ({
             condition,
             actual: summary[condition.metric],
@@ -158,10 +182,12 @@ export function scoreDeploy(def: ChallengeDefinition, board: Board, summary: Run
     }));
 
     let stars = 0;
-    for (let tier = maxTier; tier >= 1; tier--) {
-        if (tiers[tier - 1]?.thresholds.every((t) => t.passed)) {
-            stars = tier;
-            break;
+    if (requirementsPassed) {
+        for (let tier = tiers.length; tier >= 1; tier--) {
+            if (tiers[tier - 1]?.thresholds.every((t) => t.passed)) {
+                stars = tier;
+                break;
+            }
         }
     }
     for (let i = 0; i < stars; i++) {
@@ -169,5 +195,5 @@ export function scoreDeploy(def: ChallengeDefinition, board: Board, summary: Run
         if (tier) tier.earned = true;
     }
 
-    return { summary, stars, tiers };
+    return { summary, stars, requirements, requirementsPassed, tiers };
 }

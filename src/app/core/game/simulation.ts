@@ -1105,7 +1105,8 @@ export class Simulation {
         const run = this.run;
         const trafficOver = run !== null && (run.finished || run.elapsedMs >= run.durationMs + RUN_DRAIN_MS);
         if (req.attempt < retries && !trafficOver) {
-            const backoff = (pattern.backoffMs ?? DEFAULT_BACKOFF_MS) * 2 ** req.attempt;
+            // Exponential backoff with jitter (0.5x to 1.5x), so rejected clients don't all retry at once
+            const backoff = (pattern.backoffMs ?? DEFAULT_BACKOFF_MS) * 2 ** req.attempt * (0.5 + this.random());
             const template = { ...req, attempt: req.attempt + 1, priorLatency: req.priorLatency + spentMs + backoff };
             this.pendingRetries.push({ at: this.now + backoff, originId: req.originServiceId, template });
             return;

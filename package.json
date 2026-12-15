@@ -11,7 +11,8 @@
     "lint": "biome lint ./src",
     "format": "biome format ./src --write",
     "check": "biome check ./src",
-    "check:fix": "biome check ./src --write"
+    "check:fix": "biome check ./src --write",
+    "balance:report": "bun scripts/balance-report.ts"
   },
   "private": true,
   "packageManager": "bun@1.3.4",

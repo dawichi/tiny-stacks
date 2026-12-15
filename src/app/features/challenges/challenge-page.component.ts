@@ -5,6 +5,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { ArrowLeft, LucideAngularModule, Play, RotateCcw, Star } from 'lucide-angular';
 import type { RunMetric } from '../../core/challenges/challenge.model';
 import { ChallengeService } from '../../core/challenges/challenge.service';
+import { starTiers } from '../../core/challenges/challenge-conditions';
 import { GameStateService } from '../../core/game/game-state.service';
 import { SIM_SPEEDS, TickEngineService } from '../../core/game/tick-engine.service';
 import { GameBoardComponent } from '../board/game-board.component';
@@ -60,8 +61,8 @@ export class ChallengePageComponent implements OnInit {
     protected readonly speed = this.tickEngine.speed;
     protected readonly showBriefing = signal(true);
 
-    protected readonly allowedResources = computed(() => this.challenge()?.availableResources ?? null);
-    protected readonly topologyStars = this.challengeService.topologyStars;
+    protected readonly allowedResources = this.challengeService.availableResources;
+    protected readonly liveRequirements = this.challengeService.liveRequirements;
     protected readonly starStatus = computed(() => {
         const challenge = this.challenge();
         if (!challenge) return [false, false, false] as const;
@@ -75,7 +76,7 @@ export class ChallengePageComponent implements OnInit {
         const challenge = this.challenge();
         const result = this.lastResult();
         if (!challenge) return [];
-        return challenge.stars.map((tier, index) => ({
+        return starTiers(challenge.sloP95Ms, challenge.budget).map((tier, index) => ({
             label: tier.label,
             earned: result?.tiers[index]?.earned ?? this.starStatus()[index] ?? false,
         }));
@@ -202,6 +203,10 @@ export class ChallengePageComponent implements OnInit {
                 return `$${value.toFixed(0)}`;
             case 'dbOperations':
                 return `${Math.round(value)} ops`;
+            case 'lostWrites':
+                return `${Math.round(value)}`;
+            case 'writeLagP95':
+                return `${(value / 1000).toFixed(1)} s`;
         }
     }
 
@@ -219,6 +224,10 @@ export class ChallengePageComponent implements OnInit {
                 return 'Deploy cost';
             case 'dbOperations':
                 return 'Database operations';
+            case 'lostWrites':
+                return 'Lost writes';
+            case 'writeLagP95':
+                return 'Write lag (P95)';
         }
     }
 }

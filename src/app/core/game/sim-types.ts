@@ -105,7 +105,7 @@ export interface TrafficPattern {
     timeoutMs?: number;
     /** Attempts after the first one, made when an attempt fails or times out. Default 0. */
     retries?: number;
-    /** Wait before retry n is `backoffMs * 2^(n-1)` (ms). Default 250. */
+    /** Wait before retry n is about `backoffMs * 2^(n-1)` (ms), with 0.5x to 1.5x jitter. Default 250. */
     backoffMs?: number;
 }
 
