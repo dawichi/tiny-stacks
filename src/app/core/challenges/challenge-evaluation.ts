@@ -1,6 +1,12 @@
 import { type Board, createConnectionId, createServiceId } from '../game/game-state.service';
-import type { ServiceType } from '../game/service-types.config';
-import type { RequestMethod, RunSummary, SimOutage, TrafficPattern } from '../game/sim-types';
+import { ServiceType } from '../game/service-types.config';
+import {
+    type RequestMethod,
+    type RunSummary,
+    type SimOutage,
+    type TrafficPattern,
+    WRITE_METHODS,
+} from '../game/sim-types';
 import type {
     ChallengeDefinition,
     ConditionOperator,
@@ -65,6 +71,11 @@ export function buildChallengeSetup(def: ChallengeDefinition): ChallengeSetup {
     return { board: { services, connections }, serviceIds, traffic, outages };
 }
 
+/** Levels that teach or use autoscaling let REST Services autoscale; others do not */
+export function offersAutoscale(def: ChallengeDefinition): boolean {
+    return def.teaches.includes('autoscaling') || def.uses.includes('autoscaling');
+}
+
 // ── Topology ─────────────────────────────────────────────────────────
 
 /**
@@ -114,6 +125,43 @@ export function allEdgesTo(board: Board, path: ServiceType[]): boolean {
     return edges.length > 0 && edges.every((c) => byId.get(c.target.serviceId)?.type === targetType);
 }
 
+/**
+ * Every write to each resource can land in at most one Database: following the connections that
+ * accept a write to that resource, from every Origin, reaches one Database or none. Path and method
+ * rules decide which connections a write can take; a Read Replica stops it (it fails there).
+ */
+export function writesPartitioned(board: Board, resources: readonly string[]): boolean {
+    const byId = new Map(board.services.map((s) => [s.id, s]));
+    const writeAccepted = (conn: Board['connections'][number], method: RequestMethod, resource: string) => {
+        const methods = conn.filter?.methods ?? [];
+        const families = conn.filter?.resources ?? [];
+        return (
+            (methods.length === 0 || methods.includes(method)) && (families.length === 0 || families.includes(resource))
+        );
+    };
+    return resources.every((resource) => {
+        const databases = new Set<string>();
+        for (const method of WRITE_METHODS) {
+            const seen = new Set<string>();
+            const pending = board.services.filter((s) => s.type === ServiceType.ORIGIN).map((s) => s.id);
+            while (pending.length > 0) {
+                const id = pending.pop();
+                if (id === undefined || seen.has(id)) continue;
+                seen.add(id);
+                const type = byId.get(id)?.type;
+                if (type === ServiceType.DATABASE) databases.add(id);
+                if (type === ServiceType.READ_REPLICA) continue;
+                for (const conn of board.connections) {
+                    if (conn.source.serviceId === id && writeAccepted(conn, method, resource)) {
+                        pending.push(conn.target.serviceId);
+                    }
+                }
+            }
+        }
+        return databases.size <= 1;
+    });
+}
+
 export function compare(value: number, operator: ConditionOperator, target: number): boolean {
     switch (operator) {
         case '>=':
@@ -141,6 +189,8 @@ export function topologyPasses(board: Board, cond: TopologyCondition): boolean {
             return hasFilteredHop(board, cond.path, cond.requiredMethods ?? []);
         case 'allEdgesTo':
             return allEdgesTo(board, cond.path);
+        case 'writesPartitioned':
+            return writesPartitioned(board, cond.resources ?? []);
         default:
             return false;
     }

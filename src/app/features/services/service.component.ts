@@ -1,5 +1,5 @@
 import { Component, computed, input, output } from '@angular/core';
-import { Cloud, Database, Globe, LucideAngularModule, Mail, Server, Split, Zap } from 'lucide-angular';
+import { Cloud, Database, DatabaseBackup, Globe, LucideAngularModule, Mail, Server, Split, Zap } from 'lucide-angular';
 import { PlacedService } from '../../core/game/game-state.service';
 import { getServiceConfig, ServiceType } from '../../core/game/service-types.config';
 import type { ServiceVisualState } from '../../core/game/tick-engine.service';
@@ -61,6 +61,15 @@ import type { ServiceVisualState } from '../../core/game/tick-engine.service';
           [class.bg-amber-600]="!runtimeVisual()?.isDown"
         >
           {{ runtimeVisual()?.isDown ? 'Down' : 'Slow' }}
+        </span>
+      }
+
+      @if (instanceBadge(); as badge) {
+        <span
+          class="absolute bottom-1 right-1 rounded bg-slate-900/70 px-1 text-[8px] font-bold leading-[14px] text-white"
+          [attr.title]="badge.title"
+        >
+          {{ badge.text }}
         </span>
       }
 
@@ -167,6 +176,7 @@ export class ServiceComponent {
         globe: Globe,
         server: Server,
         database: Database,
+        'database-backup': DatabaseBackup,
         zap: Zap,
         mail: Mail,
         split: Split,
@@ -196,6 +206,19 @@ export class ServiceComponent {
     });
 
     // ── Runtime visual computed signals ────────────────────────────────
+    /** Autoscaled services show how many instances run, and how many are warming up */
+    protected readonly instanceBadge = computed(() => {
+        const visual = this.runtimeVisual();
+        if (!this.simulationRunning() || !visual || (visual.instances <= 1 && visual.warmingInstances === 0)) {
+            return null;
+        }
+        const warming = visual.warmingInstances > 0 ? ` +${visual.warmingInstances}` : '';
+        return {
+            text: `×${visual.instances}${warming}`,
+            title: `${visual.instances} running${warming ? `, ${visual.warmingInstances} warming up` : ''}`,
+        };
+    });
+
     protected readonly isProcessing = computed(() => {
         const visual = this.runtimeVisual();
         return visual !== null && visual.processingRatio > 0;

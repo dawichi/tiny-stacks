@@ -105,7 +105,10 @@ interface ServiceAccumulator {
     requestTimeMs: number;
     peakLoad: number;
     busyWorkerMs: number;
-    workers: number;
+    /** Workers available, summed over the traffic window (capacity changes when a service autoscales) */
+    workerMs: number;
+    cost: number;
+    peakInstances: number;
 }
 
 /**
@@ -158,7 +161,7 @@ export class RunCollector {
 
     /**
      * One step's load at a service: `requestMs` of client time spent there, `load` the share of queue
-     * and workers in use, `busyWorkers` of `workers` processing.
+     * and workers in use, `busyWorkers` of `workers` processing, across `instances`.
      */
     recordServiceLoad(
         serviceId: string,
@@ -167,12 +170,19 @@ export class RunCollector {
         busyWorkers: number,
         workers: number,
         dt: number,
+        instances = 1,
     ): void {
         const stats = this.serviceStats(serviceId);
         stats.requestTimeMs += requestMs;
         stats.peakLoad = Math.max(stats.peakLoad, load);
         stats.busyWorkerMs += busyWorkers * dt;
-        stats.workers = workers;
+        stats.workerMs += workers * dt;
+        stats.peakInstances = Math.max(stats.peakInstances, instances);
+    }
+
+    /** Running cost of one service during the traffic window (Database operations are counted apart) */
+    recordServiceCost(serviceId: string, amount: number): void {
+        this.serviceStats(serviceId).cost += amount;
     }
 
     summarize(durationMs: number): RunSummary {
@@ -194,7 +204,7 @@ export class RunCollector {
     }
 
     /** Timeline and per-service details. `serviceIds` sets the order (board order); services never touched are left out. */
-    report(durationMs: number, serviceIds: readonly string[]): RunReport {
+    report(serviceIds: readonly string[]): RunReport {
         const timeline: RunTimelinePoint[] = this.buckets.map((bucket, i) => ({
             atMs: i * TIMELINE_STEP_MS,
             completed: bucket.completed,
@@ -211,8 +221,9 @@ export class RunCollector {
                 failures: { ...stats.failures },
                 requestTimeMs: stats.requestTimeMs,
                 peakLoad: stats.peakLoad,
-                utilization:
-                    stats.workers > 0 && durationMs > 0 ? stats.busyWorkerMs / (stats.workers * durationMs) : 0,
+                utilization: stats.workerMs > 0 ? stats.busyWorkerMs / stats.workerMs : 0,
+                cost: stats.cost,
+                peakInstances: stats.peakInstances,
             });
         }
         return { timeline, services };
@@ -227,7 +238,15 @@ export class RunCollector {
     private serviceStats(serviceId: string): ServiceAccumulator {
         let stats = this.services.get(serviceId);
         if (!stats) {
-            stats = { failures: {}, requestTimeMs: 0, peakLoad: 0, busyWorkerMs: 0, workers: 0 };
+            stats = {
+                failures: {},
+                requestTimeMs: 0,
+                peakLoad: 0,
+                busyWorkerMs: 0,
+                workerMs: 0,
+                cost: 0,
+                peakInstances: 1,
+            };
             this.services.set(serviceId, stats);
         }
         return stats;

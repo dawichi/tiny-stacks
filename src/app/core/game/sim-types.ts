@@ -154,6 +154,16 @@ export interface ServiceRuntimeState {
     consumersBusy: number;
     /** Sim time of the last failure at this service (for the overload pulse) */
     lastFailureAt: number;
+    /** Instances taking requests (1 unless the service autoscales) */
+    instances: number;
+    /** Autoscaling: sim times at which instances still warming up start taking requests */
+    warming: number[];
+    /** Autoscaling: demand (busy workers plus queued requests) summed over the current interval, in worker-ms */
+    demandMs: number;
+    /** Autoscaling: sim time of the next scaling decision */
+    nextScaleAt: number;
+    /** Autoscaling: since when demand has fit in one fewer instance, or -1 */
+    lowSince: number;
 }
 
 /**
@@ -249,6 +259,7 @@ export type FailureCause =
     | 'noRoute'
     | 'rateLimited'
     | 'needsAnswer'
+    | 'readOnly'
     | 'backlogFull'
     | 'timeout'
     | 'unfinished';
@@ -278,6 +289,10 @@ export interface ServiceRunStats {
     peakLoad: number;
     /** Average share of its workers busy while traffic ran (0 to 1) */
     utilization: number;
+    /** Running cost while traffic ran, every instance included (Database operations are not in it) */
+    cost: number;
+    /** Most instances taking requests at once (above 1 only when the service autoscales) */
+    peakInstances: number;
 }
 
 /** Details of a finished deploy run, for the results report. Scoring only uses `RunSummary`. */

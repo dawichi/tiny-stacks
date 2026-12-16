@@ -1,5 +1,7 @@
 import type { Board, Connection, PlacedService } from './game-state.service';
 import {
+    AUTOSCALE,
+    autoscales,
     CACHE_SIZES,
     CACHE_TTL_MS,
     cacheSizeOf,
@@ -111,6 +113,10 @@ export interface ServiceVisualState {
     processingCount: number;
     queueCapacity: number;
     maxConcurrency: number;
+    /** Instances taking requests (1 unless the service autoscales) */
+    instances: number;
+    /** Autoscaling: instances still warming up */
+    warmingInstances: number;
     /** Message Queue only */
     backlogCount?: number;
     backlogCapacity?: number;
@@ -322,21 +328,24 @@ export class Simulation {
             if (!state) continue;
 
             const config = getServiceConfig(svc.type);
-            const queueRatio = config.queueSize > 0 ? state.queue.length / config.queueSize : 0;
+            const { workers, queueCapacity } = this.capacityOf(svc, state);
+            const queueRatio = queueCapacity > 0 ? state.queue.length / queueCapacity : 0;
             const backlogCapacity = config.backlogSize ?? 0;
             const backlogRatio = backlogCapacity > 0 ? state.backlog.length / backlogCapacity : 0;
             const recentFailure = state.lastFailureAt >= 0 && this.now - state.lastFailureAt < RECENT_FAILURE_MS;
 
             const visual: ServiceVisualState = {
                 queueRatio,
-                processingRatio: config.maxConcurrency > 0 ? state.processing.length / config.maxConcurrency : 0,
+                processingRatio: workers > 0 ? state.processing.length / workers : 0,
                 isOverloaded: Math.max(queueRatio, backlogRatio) > OVERLOAD_RATIO || recentFailure,
                 isDown: this.isDown(svc.id),
                 isSlow: this.slowdownOf(svc.id) > 1,
                 queueCount: state.queue.length,
                 processingCount: state.processing.length,
-                queueCapacity: config.queueSize,
-                maxConcurrency: config.maxConcurrency,
+                queueCapacity,
+                maxConcurrency: workers,
+                instances: state.instances,
+                warmingInstances: state.warming.length,
             };
 
             if (svc.type === ServiceType.MESSAGE_QUEUE) {
@@ -420,6 +429,11 @@ export class Simulation {
                 waiting: [],
                 consumersBusy: 0,
                 lastFailureAt: -1,
+                instances: 1,
+                warming: [],
+                demandMs: 0,
+                nextScaleAt: this.now + AUTOSCALE.intervalMs,
+                lowSince: -1,
             });
         }
         for (const id of [...this.runtime.keys()]) {
@@ -660,8 +674,13 @@ export class Simulation {
                 continue;
             }
             if (target.type === ServiceType.API_GATEWAY && !this.admitAtGateway(req, target)) continue;
-            const config = getServiceConfig(target.type);
-            if (state.queue.length + state.processing.length >= config.queueSize + config.maxConcurrency) {
+            if (target.type === ServiceType.READ_REPLICA && req.method !== RequestMethod.GET) {
+                req.currentServiceId = targetId;
+                this.fail(req, targetId, false, 'readOnly');
+                continue;
+            }
+            const { workers, queueCapacity } = this.capacityOf(target, state);
+            if (state.queue.length + state.processing.length >= queueCapacity + workers) {
                 this.fail(req, targetId, true, 'overloaded');
                 continue;
             }
@@ -720,8 +739,9 @@ export class Simulation {
             if (svc.type === ServiceType.ORIGIN) continue;
             const state = this.runtime.get(svc.id);
             if (!state) continue;
-            const config = getServiceConfig(svc.type);
-
+            if (state.instances > 1 || state.warming.length > 0 || autoscales(svc.type, svc.settings)) {
+                this.autoscale(svc, state, dt);
+            }
             this.startProcessing(svc, state, []);
 
             if (svc.type === ServiceType.CACHE) this.retryAbandonedWaits(svc, state, ctx);
@@ -754,7 +774,7 @@ export class Simulation {
             }
 
             // Freed slots pick up the next request right away, with the time left in this step
-            if (config.maxConcurrency > 0) this.startProcessing(svc, state, leftovers);
+            this.startProcessing(svc, state, leftovers);
         }
     }
 
@@ -762,13 +782,13 @@ export class Simulation {
     private recordLoad(svc: PlacedService, state: ServiceRuntimeState, dt: number): void {
         const run = this.run;
         if (!run) return;
-        const config = getServiceConfig(svc.type);
+        const { workers, queueCapacity } = this.capacityOf(svc, state);
         const counts = (req: SimRequest) => req.kind === 'client' && !req.bot && !req.abandoned;
         let held = 0;
         for (const list of [state.queue, state.processing, state.waiting, state.backlog]) {
             for (const req of list) if (counts(req)) held++;
         }
-        const slots = config.queueSize + config.maxConcurrency;
+        const slots = queueCapacity + workers;
         const load = slots > 0 ? (state.queue.length + state.processing.length) / slots : 0;
         const trafficOn = run.elapsedMs < run.durationMs;
         run.collector.recordServiceLoad(
@@ -776,14 +796,15 @@ export class Simulation {
             held * dt,
             load,
             trafficOn ? state.processing.length : 0,
-            config.maxConcurrency,
+            workers,
             trafficOn ? dt : 0,
+            state.instances,
         );
     }
 
     private startProcessing(svc: PlacedService, state: ServiceRuntimeState, headStart: number[]): void {
-        const config = getServiceConfig(svc.type);
-        while (state.processing.length < config.maxConcurrency && state.queue.length > 0) {
+        const { workers } = this.capacityOf(svc, state);
+        while (state.processing.length < workers && state.queue.length > 0) {
             const req = state.queue.shift();
             if (!req) break;
             const progress = headStart.shift() ?? 0;
@@ -793,6 +814,55 @@ export class Simulation {
             state.processing.push(req);
             state.processingProgress.set(req.id, progress);
         }
+    }
+
+    /** Workers and queue places, across every instance taking requests */
+    private capacityOf(svc: PlacedService, state: ServiceRuntimeState): { workers: number; queueCapacity: number } {
+        const config = getServiceConfig(svc.type);
+        return { workers: config.maxConcurrency * state.instances, queueCapacity: config.queueSize * state.instances };
+    }
+
+    /**
+     * Target tracking (see `AUTOSCALE`): warm instances join, demand is measured over each interval,
+     * and at the end of it the service asks for more instances or, after a calm spell, drops one.
+     * Turning autoscaling off goes back to one instance. Draws no random numbers.
+     */
+    private autoscale(svc: PlacedService, state: ServiceRuntimeState, dt: number): void {
+        if (!autoscales(svc.type, svc.settings)) {
+            state.instances = 1;
+            state.warming = [];
+            state.lowSince = -1;
+            return;
+        }
+        const ready = state.warming.filter((at) => at <= this.now).length;
+        if (ready > 0) {
+            state.instances += ready;
+            state.warming = state.warming.filter((at) => at > this.now);
+        }
+        state.demandMs += (state.processing.length + state.queue.length) * dt;
+        if (this.now < state.nextScaleAt) return;
+
+        const perInstance = getServiceConfig(svc.type).maxConcurrency;
+        const demand = state.demandMs / AUTOSCALE.intervalMs;
+        const desired = Math.min(
+            AUTOSCALE.maxInstances,
+            Math.max(1, Math.ceil(demand / (perInstance * AUTOSCALE.targetUtilization))),
+        );
+        const total = state.instances + state.warming.length;
+        if (desired > total) {
+            for (let i = total; i < desired; i++) state.warming.push(this.now + AUTOSCALE.warmupMs);
+            state.lowSince = -1;
+        } else if (desired < state.instances && state.warming.length === 0) {
+            if (state.lowSince < 0) state.lowSince = this.now;
+            else if (this.now - state.lowSince >= AUTOSCALE.scaleInAfterMs) {
+                state.instances--;
+                state.lowSince = this.now;
+            }
+        } else {
+            state.lowSince = -1;
+        }
+        state.demandMs = 0;
+        state.nextScaleAt += AUTOSCALE.intervalMs;
     }
 
     /**
@@ -1050,7 +1120,7 @@ export class Simulation {
             const target = ctx.services.get(targetId);
             const state = this.runtime.get(targetId);
             if (!target || !state) continue;
-            const capacity = Math.max(1, getServiceConfig(target.type).maxConcurrency);
+            const capacity = Math.max(1, this.capacityOf(target, state).workers);
             const load = state.queue.length + state.processing.length + (ctx.inTransit.get(targetId) ?? 0);
             const score = (load + 1) / (capacity * weightOf(conn));
             if (score < bestScore) {
@@ -1182,12 +1252,17 @@ export class Simulation {
 
     private accrueInfrastructureCost(ctx: StepContext, dt: number): void {
         let perSecond = 0;
-        for (const svc of ctx.services.values()) perSecond += serviceCostPerSecond(svc.type, svc.settings);
+        const inRun = this.runActive && this.run !== null && this.run.elapsedMs < this.run.durationMs;
+        for (const svc of ctx.services.values()) {
+            const state = this.runtime.get(svc.id);
+            const instances = state ? state.instances + state.warming.length : 1;
+            const svcPerSecond = serviceCostPerSecond(svc.type, svc.settings) * instances;
+            perSecond += svcPerSecond;
+            if (inRun && svcPerSecond > 0) this.run?.collector.recordServiceCost(svc.id, (svcPerSecond * dt) / 1000);
+        }
         const amount = (perSecond * dt) / 1000;
         this.metricsCollector.recordCost(this.now, amount);
-        if (this.runActive && this.run && this.run.elapsedMs < this.run.durationMs) {
-            this.run.collector.cost += amount;
-        }
+        if (inRun && this.run) this.run.collector.cost += amount;
     }
 
     private removeFinished(): void {
@@ -1246,7 +1321,7 @@ export class Simulation {
         }
         run.finished = true;
         run.summary = run.collector.summarize(run.durationMs);
-        run.report = run.collector.report(run.durationMs, [...ctx.services.keys()]);
+        run.report = run.collector.report([...ctx.services.keys()]);
         this.removeFinished();
     }
 

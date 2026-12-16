@@ -1,17 +1,18 @@
 import { ServiceType } from '../game/service-types.config';
 import { CHALLENGE_DEFINITIONS } from './challenge-definitions';
-import { deployLevelWithReport, LEVEL_FIXTURES, levelDefinition } from './challenge-fixtures';
+import { deployLevelWithReport, type FixtureOp, LEVEL_FIXTURES, levelDefinition } from './challenge-fixtures';
 import { diagnoseRun, serviceLabels } from './run-diagnosis';
 
-function diagnose(id: string, board: 'start' | 'intended' | 'overbuilt' | number) {
+function diagnose(id: string, board: 'start' | 'intended' | 'overbuilt' | number | FixtureOp[]) {
     const def = levelDefinition(id);
     const fixtures = LEVEL_FIXTURES[id];
-    const ops =
-        board === 'start'
-            ? []
-            : typeof board === 'number'
-              ? (fixtures?.withoutConcept[board] ?? [])
-              : (fixtures?.[board] ?? []);
+    const ops = Array.isArray(board)
+        ? board
+        : board === 'start'
+          ? []
+          : typeof board === 'number'
+            ? (fixtures?.withoutConcept[board] ?? [])
+            : (fixtures?.[board] ?? []);
     const run = deployLevelWithReport(def, ops);
     return { ...run, def, findings: diagnoseRun(def, run.board, run.result, run.report) };
 }
@@ -92,6 +93,38 @@ describe('run diagnosis', () => {
     it('spots an Origin with nowhere to send traffic', () => {
         const { findings } = diagnose('launch-day', 'start');
         expect(findings[0]?.title).toMatch(/^Origin had nowhere to send \d+ requests$/);
+    });
+
+    it('points a full Database at the tool each later level offers', () => {
+        const replicas = diagnose('catalog-browse', 'start').findings[0];
+        expect(replicas?.title).toBe('Database ran out of room');
+        expect(replicas?.detail).toContain('Read Replicas');
+        const split = diagnose('write-wall', 'start').findings[0];
+        expect(split?.title).toBe('Database ran out of room');
+        expect(split?.detail).toContain('add a Database and give each resource one home');
+    });
+
+    it('explains that a Read Replica cannot take writes', () => {
+        const { findings } = diagnose('catalog-browse', [
+            { place: ServiceType.READ_REPLICA, as: 'replica', at: [10, 1] },
+            { connect: [1, 'replica'] },
+        ]);
+        const readOnly = findings.find((f) => f.title === "Read Replica can't take writes");
+        expect(readOnly?.detail).toContain('GET-only rule');
+    });
+
+    it('suggests autoscaling where the level offers it, and warns about warm-up once it is on', () => {
+        expect(diagnose('lunch-rush', 'start').findings[0]?.detail).toContain('Turn on autoscaling');
+        expect(diagnose('scale-out', 'start').findings[0]?.detail).not.toContain('autoscaling');
+        const twoStatic = diagnose('lunch-rush', 1).findings[0];
+        expect(twoStatic?.detail).toContain('Turn on autoscaling');
+    });
+
+    it('charges an autoscaled service for every instance it ran', () => {
+        const { report, result } = diagnose('lunch-rush', 'intended');
+        const rest = report.services.find((s) => s.peakInstances > 1);
+        expect(rest?.peakInstances).toBe(4);
+        expect(rest?.cost).toBeGreaterThan((result.summary.durationMs / 1000) * 2 * 1.5);
     });
 
     it('numbers services of the same type in board order', () => {

@@ -94,6 +94,19 @@ describe('sanitizeBoard', () => {
         expect(board.services.map((s) => s.settings)).toEqual([undefined, undefined, undefined, { rateLimit: 200 }]);
         expect(board.connections[0]?.filter).toEqual({ methods: [], weight: 100, resources: ['orders'] });
     });
+
+    it('keeps autoscaling only on REST Services, and only when it is on', () => {
+        const cache = { id: 'cache-1', type: ServiceType.CACHE, gridX: 8, gridY: 0 };
+        const rest2 = { id: 'rest-2', type: ServiceType.REST_SERVICE, gridX: 12, gridY: 0 };
+        const board = sanitizeBoard({
+            services: [
+                { ...rest, settings: { autoscale: true } },
+                { ...cache, settings: { autoscale: true } },
+                { ...rest2, settings: { autoscale: 'yes' } },
+            ],
+        });
+        expect(board.services.map((s) => s.settings)).toEqual([{ autoscale: true }, undefined, undefined]);
+    });
 });
 
 describe('sanitizeSandboxState', () => {

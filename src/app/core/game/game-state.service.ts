@@ -91,6 +91,9 @@ export class GameStateService {
     // While false, every board mutation is rejected (e.g. during a challenge deploy run)
     readonly editable = signal(true);
 
+    // Whether REST Services may autoscale here: the Sandbox and levels that teach or use it
+    readonly autoscaleAvailable = signal(false);
+
     // Selected service for inspector
     readonly selectedServiceId = signal<string | null>(null);
 

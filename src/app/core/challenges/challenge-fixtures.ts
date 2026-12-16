@@ -12,7 +12,7 @@ import { type RequestMethod, type RunReport, WRITE_METHODS } from '../game/sim-t
 import { Simulation } from '../game/simulation';
 import type { ChallengeDefinition, DeployResult } from './challenge.model';
 import { CHALLENGE_DEFINITIONS } from './challenge-definitions';
-import { buildChallengeSetup, scoreDeploy } from './challenge-evaluation';
+import { buildChallengeSetup, offersAutoscale, scoreDeploy } from './challenge-evaluation';
 
 /**
  * Reference boards for every level, as data: lists of edits applied to the level's starting board.
@@ -112,6 +112,41 @@ const LAUNCH_INTENDED: FixtureOp[] = [
     { connect: [2, 'mq'], resources: ['orders'] },
     { connect: ['mq', 3] },
 ];
+
+const CATALOG_REPLICAS = (count: number): FixtureOp[] => [
+    ...(
+        [
+            [10, 1],
+            [10, 9],
+            [10, 5],
+        ] as [number, number][]
+    )
+        .slice(0, count)
+        .flatMap((at, i): FixtureOp[] => [
+            { place: ServiceType.READ_REPLICA, as: `replica${i}`, at },
+            { connect: [1, `replica${i}`], methods: GET_ONLY },
+        ]),
+    { rule: [1, 2], methods: WRITES },
+];
+
+const WRITE_WALL_SPLIT: FixtureOp[] = [
+    { place: ServiceType.DATABASE, as: 'db2', at: [15, 9] },
+    { rule: [1, 2], methods: [], resources: ['orders', 'products'] },
+    { connect: [1, 'db2'], resources: ['payments', 'users'] },
+];
+
+const LUNCH_STATIC = (count: number): FixtureOp[] =>
+    (
+        [
+            [8, 1],
+            [8, 9],
+        ] as [number, number][]
+    )
+        .slice(0, count - 1)
+        .flatMap((at, i): FixtureOp[] => [
+            { place: ServiceType.REST_SERVICE, as: `rest${i + 2}`, at },
+            { connect: [0, `rest${i + 2}`] },
+        ]);
 
 export const LEVEL_FIXTURES: Record<string, LevelFixtures> = {
     'hot-reads': {
@@ -257,6 +292,47 @@ export const LEVEL_FIXTURES: Record<string, LevelFixtures> = {
             { connect: ['rest3', 'mq'], resources: ['orders'] },
         ],
     },
+    'catalog-browse': {
+        withoutConcept: [
+            [],
+            // The lesson of chapter 1, at its biggest: reads are too spread out for a Cache to catch
+            [
+                { place: ServiceType.CACHE, as: 'cache', at: [10, 1] },
+                { settings: 'cache', value: { cacheSize: 'large' } },
+                { connect: [1, 'cache'], methods: GET_ONLY },
+                { connect: ['cache', 2] },
+                { rule: [1, 2], methods: WRITES },
+            ],
+        ],
+        intended: CATALOG_REPLICAS(2),
+        overbuilt: CATALOG_REPLICAS(3),
+    },
+    'write-wall': {
+        withoutConcept: [
+            [],
+            // A second Database with no rules: writes land in either one, so records split up
+            [{ place: ServiceType.DATABASE, as: 'db2', at: [15, 9] }, { connect: [1, 'db2'] }],
+            // Reads on one Database, every write on the other: one home per record, but no relief
+            [
+                { place: ServiceType.DATABASE, as: 'db2', at: [15, 9] },
+                { rule: [1, 2], methods: GET_ONLY },
+                { connect: [1, 'db2'], methods: WRITES },
+            ],
+        ],
+        intended: WRITE_WALL_SPLIT,
+        overbuilt: [
+            { place: ServiceType.DATABASE, as: 'db2', at: [15, 9] },
+            { place: ServiceType.DATABASE, as: 'db3', at: [10, 10] },
+            { rule: [1, 2], methods: [], resources: ['orders', 'products'] },
+            { connect: [1, 'db2'], resources: ['payments'] },
+            { connect: [1, 'db3'], resources: ['users'] },
+        ],
+    },
+    'lunch-rush': {
+        withoutConcept: [[], LUNCH_STATIC(2)],
+        intended: [{ settings: 1, value: { autoscale: true } }],
+        overbuilt: LUNCH_STATIC(3),
+    },
 };
 
 function firstPort(type: ServiceType, accepts: (d: PortDirection) => boolean): number {
@@ -341,6 +417,7 @@ export function applyFixture(def: ChallengeDefinition, board: Board, serviceIds:
                 c === conn ? { ...c, ...filterOf(op.methods, op.resources, c.filter?.weight ?? 100) } : c,
             );
         } else {
+            if (op.value.autoscale && !offersAutoscale(def)) throw new Error(`Fixture: ${def.id} has no autoscaling`);
             const id = resolve(op.settings);
             services = services.map((s) => (s.id === id ? { ...s, settings: { ...s.settings, ...op.value } } : s));
         }

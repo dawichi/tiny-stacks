@@ -17,11 +17,11 @@ Every level uses the same three star tiers. Only the SLO and budget change betwe
 - Cost is the infrastructure bill for the run (per-second service costs) plus Database operations. Cache sizes cost more as they grow.
 - The first level is open immediately. Each later level unlocks after earning at least one star on the previous one.
 - Pre-placed services are locked in place, but their settings (Cache size, rate limit) and connections can be edited.
-- Palettes are budget-driven: services are unlimited, except the service a level introduces, which is limited to one so the lesson stays focused.
+- Palettes are budget-driven: services are unlimited, except the service a level introduces, which is limited so the lesson stays focused: to one, or to one more than the intended board needs (three Read Replicas, two extra Databases) so an overbuilt answer is possible.
 
 ## Progression
 
-Ten levels in six chapters. Each level introduces at most one concept. The capstone of a chapter combines what the player already knows.
+Thirteen levels in eight chapters. Each level introduces at most one concept. The capstone of a chapter combines what the player already knows. Chapters 7 and 8 come after Launch Day: they add mechanics the first six chapters do not use (see [ADR 0002](../adr/0002-data-and-elastic-chapters.md)).
 
 | # | Level | Chapter | Teaches | SLO | Budget | Pressure | Intended answer |
 |---|-------|---------|---------|-----|--------|----------|-----------------|
@@ -35,6 +35,9 @@ Ten levels in six chapters. Each level introduces at most one concept. The capst
 | 8 | Checkout | The edge | Path rules | 800 ms | $375 | Orders may be queued, but payments are confirmed synchronously and fail at a Queue. No write may be lost. | Path rules: orders go to the Queue, payments go straight to the Database. |
 | 9 | Retry Storm | Failure under pressure | Rate limiting | 1500 ms | $460 | A 1.5 s TV-ad surge triggers client timeouts and retries that keep the system overloaded long after the surge. | A Gateway rate limit sheds the surge quickly so the system recovers. |
 | 10 | Launch Day | Launch | (combination) | 1000 ms | $470 | Greenfield board, 56 req/s peak, a backend outage, client retries, payments and orders. Requirements: Gateway entry and no lost writes. | Gateway, Load Balancer over two REST services, sized Cache, Queue for orders, path rules for payments. |
+| 11 | Catalog Browse | Data at scale | Read Replicas | 1000 ms | $380 | A 34 req/s browsing peak spread over thousands of products: even a large Cache misses most reads, and the Database falls over. | Two Read Replicas behind GET-only rules, writes only to the Database. A third replica blows the budget. |
+| 12 | Write Wall | Data at scale | Splitting writes | 1000 ms | $400 | A 32 req/s peak that is almost all confirmed writes. Requirement: each record lives in one Database. | A second Database, with path rules giving orders one home and payments and users the other. |
+| 13 | Lunch Rush | Elastic capacity | Autoscaling | 500 ms | $335 | Quiet for 20 s, then a 100 req/s lunch rush, then quiet again. | Turn on autoscaling on the REST Service. Three fixed REST Services meet the SLO but pay for the rush all day. |
 
 ## Balance harness
 
@@ -48,18 +51,29 @@ Ten levels in six chapters. Each level introduces at most one concept. The capst
 
 Run `bun run balance:report` to print the current measurements as a Markdown table. Recheck the harness whenever the simulation, traffic, or a level changes. The report at the time of writing:
 
-| Level | Starting board | Best without the lesson | Intended | Overbuilt | Budget headroom |
-|-------|----------------|-------------------------|----------|-----------|-----------------|
-| Hot Reads | 0★ · 19.3% · 1458 ms · $199 | 0★ · 19.3% · 1458 ms · $199 | 3★ · 0.0% · 347 ms · $198 | 2★ · 0.0% · 347 ms · $276 | 8% |
-| Long Tail | 1★ · 3.5% · 1484 ms · $221 | 1★ · 3.5% · 1484 ms · $221 | 3★ · 0.0% · 634 ms · $232 | 2★ · 0.0% · 634 ms · $284 | 9% |
-| Scale Out | 0★ · 23.2% · 736 ms · $206 | 0★ · 23.2% · 736 ms · $254 | 3★ · 0.0% · 329 ms · $257 | 2★ · 0.0% · 280 ms · $305 | 11% |
-| Unreliable Hosts | 0★ · 18.8% · 313 ms · $274 | 0★ · 13.2% · 369 ms · $328 | 3★ · 0.0% · 332 ms · $302 | 2★ · 0.1% · 362 ms · $354 | 8% |
-| Order Rush | 0★ · 15.1% · 1339 ms · $210 | 1★ · 2.6% · 1269 ms · $234 | 3★ · 0.0% · 382 ms · $246 | 2★ · 0.0% · 253 ms · $349 | 7% |
-| Flash Sale | 0★ · 22.1% · 1417 ms · $204 | 1★ · 0.6% · 1126 ms · $243 | 3★ · 0.0% · 293 ms · $252 | 2★ · 0.0% · 293 ms · $330 | 8% |
-| Scrapers | 0★ · requirement failed | 0★ · requirement failed | 3★ · 0.0% · 373 ms · $302 | 2★ · 0.0% · 373 ms · $353 | 9% |
-| Checkout | 0★ · 27.4% · 1422 ms · $301 | 0★ · 10.1% · 440 ms · $345 | 3★ · 0.0% · 419 ms · $350 | 2★ · 0.0% · 422 ms · $433 | 7% |
-| Retry Storm | 0★ · 45.5% · 4563 ms · $443 | 0★ · 45.5% · 4563 ms · $443 | 3★ · 0.0% · 1148 ms · $433 | 2★ · 0.0% · 401 ms · $491 | 6% |
-| Launch Day | 0★ · requirement failed | 1★ · 1.3% · 891 ms · $401 | 3★ · 0.0% · 787 ms · $427 | 2★ · 0.0% · 877 ms · $531 | 9% |
+| Level | Teaches | SLO | Budget | Starting board | Best without the lesson | Intended | Overbuilt | Budget headroom |
+|-------|---------|-----|--------|----------------|-------------------------|----------|-----------|-----------------|
+| **1. Find the bottleneck** | | | | | | | | |
+| Hot Reads | cache | 800 ms | $215 | 0★ · 19.3% · 1458 ms · $199 | 0★ · 19.3% · 1458 ms · $199 | 3★ · 0.0% · 347 ms · $198 | 2★ · 0.0% · 347 ms · $276 | 8% |
+| Long Tail | cache-sizing | 800 ms | $255 | 1★ · 3.5% · 1484 ms · $221 | 1★ · 3.5% · 1484 ms · $221 | 3★ · 0.0% · 634 ms · $232 | 2★ · 0.0% · 634 ms · $284 | 9% |
+| **2. Scale and survive** | | | | | | | | |
+| Scale Out | scale-out | 800 ms | $290 | 0★ · 23.2% · 736 ms · $206 | 0★ · 23.2% · 736 ms · $254 | 3★ · 0.0% · 329 ms · $257 | 2★ · 0.0% · 280 ms · $305 | 11% |
+| Unreliable Hosts | load-balancing | 800 ms | $330 | 0★ · 18.8% · 313 ms · $274 | 0★ · 13.2% · 369 ms · $328 | 3★ · 0.0% · 332 ms · $302 | 2★ · 0.1% · 362 ms · $354 | 8% |
+| **3. Writes** | | | | | | | | |
+| Order Rush | async-writes | 800 ms | $265 | 0★ · 15.1% · 1339 ms · $210 | 1★ · 2.6% · 1269 ms · $234 | 3★ · 0.0% · 382 ms · $246 | 2★ · 0.0% · 253 ms · $349 | 7% |
+| Flash Sale | combination | 800 ms | $275 | 0★ · 22.1% · 1417 ms · $204 | 1★ · 0.6% · 1126 ms · $243 | 3★ · 0.0% · 293 ms · $252 | 2★ · 0.0% · 293 ms · $330 | 8% |
+| **4. The edge** | | | | | | | | |
+| Scrapers | gateway-auth | 800 ms | $330 | 0★ · 13.7% · 1556 ms · $252, 1 req. failed | 0★ · 2.1% · 1144 ms · $356, 1 req. failed | 3★ · 0.0% · 373 ms · $302 | 2★ · 0.0% · 373 ms · $353 | 9% |
+| Checkout | path-rules | 800 ms | $375 | 0★ · 27.4% · 1422 ms · $301 | 0★ · 10.1% · 440 ms · $345 | 3★ · 0.0% · 419 ms · $350 | 2★ · 0.0% · 422 ms · $433 | 7% |
+| **5. Failure under pressure** | | | | | | | | |
+| Retry Storm | rate-limiting | 1500 ms | $460 | 0★ · 45.5% · 4563 ms · $443 | 0★ · 45.5% · 4563 ms · $443 | 3★ · 0.0% · 1148 ms · $433 | 2★ · 0.0% · 401 ms · $491 | 6% |
+| **6. Launch** | | | | | | | | |
+| Launch Day | combination | 1000 ms | $470 | 0★ · 100.0% · 0 ms · $208, 1 req. failed | 1★ · 1.3% · 891 ms · $401 | 3★ · 0.0% · 787 ms · $427 | 2★ · 0.0% · 877 ms · $531 | 9% |
+| **7. Data at scale** | | | | | | | | |
+| Catalog Browse | read-replicas | 1000 ms | $380 | 0★ · 29.4% · 1489 ms · $218 | 0★ · 25.0% · 1577 ms · $330 | 3★ · 0.0% · 554 ms · $344 | 2★ · 0.0% · 368 ms · $429 | 10% |
+| Write Wall | sharding | 1000 ms | $400 | 0★ · 28.4% · 1510 ms · $215 | 0★ · 0.0% · 480 ms · $346, 1 req. failed | 3★ · 0.0% · 643 ms · $346 | 2★ · 0.0% · 507 ms · $458 | 14% |
+| **8. Elastic capacity** | | | | | | | | |
+| Lunch Rush | autoscaling | 500 ms | $335 | 0★ · 41.5% · 703 ms · $120 | 0★ · 12.1% · 644 ms · $240 | 3★ · 0.0% · 177 ms · $308 | 2★ · 0.0% · 305 ms · $360 | 8% |
 
 ## Results report
 
@@ -68,7 +82,7 @@ After a deploy, the results dialog explains the run instead of only scoring it:
 - **Diagnosis**: up to four findings from `run-diagnosis.ts`, each with a next step. Failures name the service and cause that turned away the most attempts (any source with at least 15% of them gets its own finding). A missed SLO names the service where client requests spent the most time, and the second when latency peaked. A ★2 run over budget lists the biggest costs, then flags a Cache sized above what the level pre-placed, or replicas whose combined work would fit in one fewer at under 70% busy. Lost writes get their own finding. A clean ★3 run says how much SLO and budget it had to spare.
 - **Timeline**: two charts on the same time axis, never one chart with two scales. The first shows requests answered and failed per second, the second shows P95 per second against a dashed SLO line. Traffic phases are shaded bands. Hovering a second shows its numbers, and a screen-reader table lists every second.
 
-Hints are written per cause and service type, so a new service type or failure cause needs its own wording. `run-diagnosis.spec.ts` deploys every level's reference boards and checks the findings: intended boards report no bottleneck, every overbuilt board explains its extra spend, and the starting boards point at the level's lesson.
+Hints are written per cause and service type, and capacity hints use what the level offers: a full Database points at a Cache or a queue, at Read Replicas, or at a second Database with path rules; a full REST Service points at replicas, at autoscaling, or (when it already autoscales) at its warm-up. A new service type or failure cause needs its own wording. `run-diagnosis.spec.ts` deploys every level's reference boards and checks the findings: intended boards report no bottleneck, every overbuilt board explains its extra spend, and the starting boards point at the level's lesson.
 
 ## Personal best and share links
 

@@ -54,6 +54,7 @@ export function sanitizeSettings(type: ServiceType, raw: unknown): ServiceSettin
     if (type === ServiceType.API_GATEWAY && typeof rate === 'number' && Number.isFinite(rate) && rate > 0) {
         settings.rateLimit = Math.min(RATE_LIMIT_MAX, Math.max(RATE_LIMIT_MIN, Math.round(rate)));
     }
+    if (type === ServiceType.REST_SERVICE && raw['autoscale'] === true) settings.autoscale = true;
     return Object.keys(settings).length > 0 ? settings : undefined;
 }
 

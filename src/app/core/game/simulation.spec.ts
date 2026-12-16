@@ -249,4 +249,115 @@ describe('Simulation v2 mechanics', () => {
         expect(slowed.errorRate).toBe(0);
         expect(slowed.avgLatency).toBeGreaterThan(normal.avgLatency * 2);
     });
+
+    it('answers reads at a Read Replica and fails writes there', () => {
+        const origin = svc(ServiceType.ORIGIN);
+        const replica = svc(ServiceType.READ_REPLICA);
+        const board = { services: [origin, replica], connections: [link(origin, replica)] };
+        const pattern = traffic({
+            distribution: [
+                { method: GET, resource: 'products', weight: 3 },
+                { method: POST, resource: 'orders', weight: 1 },
+            ],
+        });
+        const { summary, sim } = runBoard(board, origin, pattern);
+        expect(summary.errorRate).toBeGreaterThan(15);
+        expect(summary.errorRate).toBeLessThan(35);
+        expect(summary.dbOperations).toBe(0);
+        expect(sim.runState()?.report?.services.find((s) => s.serviceId === replica.id)?.failures.readOnly).toBe(
+            summary.failed,
+        );
+    });
+
+    it('splits reads across Read Replicas so the Database only takes writes', () => {
+        const origin = svc(ServiceType.ORIGIN);
+        const rest = svc(ServiceType.REST_SERVICE);
+        const db = svc(ServiceType.DATABASE);
+        const r1 = svc(ServiceType.READ_REPLICA);
+        const r2 = svc(ServiceType.READ_REPLICA);
+        const reads = { methods: [GET], weight: 100 };
+        const writes = { methods: [POST], weight: 100 };
+        const pattern = traffic({
+            distribution: [
+                { method: GET, resource: 'products', weight: 9, keys: 5000, skew: 0 },
+                { method: POST, resource: 'orders', weight: 1 },
+            ],
+            phases: [{ label: 'Run', durationMs: 15000, requestsPerSecond: 30 }],
+        });
+        const alone = runBoard(
+            { services: [origin, rest, db], connections: [link(origin, rest), link(rest, db)] },
+            origin,
+            pattern,
+        );
+        const split = runBoard(
+            {
+                services: [origin, rest, db, r1, r2],
+                connections: [link(origin, rest), link(rest, db, writes), link(rest, r1, reads), link(rest, r2, reads)],
+            },
+            origin,
+            pattern,
+        );
+        expect(alone.summary.errorRate).toBeGreaterThan(10);
+        expect(split.summary.errorRate).toBe(0);
+        expect(split.summary.dbOperations).toBeLessThan(alone.summary.dbOperations / 3);
+    });
+
+    describe('autoscaling', () => {
+        const surge = traffic({
+            distribution: [{ method: GET, resource: 'a', weight: 1 }],
+            phases: [
+                { label: 'Quiet', durationMs: 8000, requestsPerSecond: 10 },
+                { label: 'Surge', durationMs: 15000, requestsPerSecond: 100 },
+                { label: 'Quiet again', durationMs: 20000, requestsPerSecond: 10 },
+            ],
+        });
+
+        function scaled(settings?: ServiceSettings) {
+            const origin = svc(ServiceType.ORIGIN);
+            const rest = svc(ServiceType.REST_SERVICE, settings);
+            const board = { services: [origin, rest], connections: [link(origin, rest)] };
+            const sim = new Simulation(7);
+            sim.setTraffic(new Map([[origin.id, surge]]));
+            sim.startRun();
+            const instances: number[] = [];
+            for (let i = 0; i < 60 * 120; i++) {
+                sim.step(board, STEP_MS);
+                if (i % 60 === 0) instances.push(sim.visuals(board.services).get(rest.id)?.instances ?? 0);
+                const run = sim.runState();
+                if (run?.finished && run.summary && run.report) {
+                    const stats = run.report.services.find((s) => s.serviceId === rest.id);
+                    return { summary: run.summary, instances, stats };
+                }
+            }
+            throw new Error('Run did not finish');
+        }
+
+        it('adds instances under load, after a warm-up, and drops them when it calms down', () => {
+            const { summary, instances, stats } = scaled({ autoscale: true });
+            expect(instances.slice(0, 8).every((n) => n === 1)).toBe(true);
+            expect(Math.max(...instances)).toBe(4);
+            expect(stats?.peakInstances).toBe(4);
+            // Warm-up: the surge starts at 8 s and the first new instance only takes requests 3 s after it is asked for
+            expect(instances[9]).toBe(1);
+            expect(instances.at(-1)).toBeLessThan(4);
+            expect(summary.errorRate).toBeLessThan(15);
+        });
+
+        it('bills every instance, warming ones included, and costs less than running four all the time', () => {
+            const fixed = scaled();
+            const auto = scaled({ autoscale: true });
+            const runSeconds = 43;
+            expect(fixed.summary.cost).toBeCloseTo(2 * runSeconds, 0);
+            expect(auto.summary.cost).toBeGreaterThan(fixed.summary.cost * 1.5);
+            expect(auto.summary.cost).toBeLessThan(4 * 2 * runSeconds * 0.75);
+            expect(auto.stats?.cost).toBeCloseTo(auto.summary.cost, 5);
+            expect(auto.summary.errorRate).toBeLessThan(fixed.summary.errorRate / 3);
+        });
+
+        it('stays at one instance when autoscaling is off', () => {
+            const { instances, stats } = scaled();
+            expect(instances.every((n) => n === 1)).toBe(true);
+            expect(stats?.peakInstances).toBe(1);
+        });
+    });
 });

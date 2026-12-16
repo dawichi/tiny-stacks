@@ -90,7 +90,7 @@
           <span>${{ metrics().costPerSecond | number: '1.0-1' }}/s</span>
         </div>
         <p class="mb-3 text-[10px] leading-snug text-slate-600">
-          Board cost for the run ≈ <strong>${{ infrastructureEstimate() | number: '1.0-0' }}</strong> + ${{ dbOperationCost }}/DB op
+          Board cost for the run ≈ <strong>${{ infrastructureEstimate() | number: '1.0-0' }}</strong> + ${{ dbOperationCost }}/DB op@if (hasAutoscaling()) {<span> + extra instances</span>}
         </p>
 
         @if (requirementRows().length > 0) {

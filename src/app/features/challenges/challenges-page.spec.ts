@@ -22,7 +22,7 @@ describe('Challenge list', () => {
         localStorage.clear();
     });
 
-    it('groups all ten levels into their six chapters, in order', () => {
+    it('groups every level into its chapter, in order', () => {
         const root = render();
         const headings = [...root.querySelectorAll('h2')].map(text);
         expect(headings).toEqual(CHAPTERS.map((c) => `Chapter ${c.number} · ${c.name}`));
@@ -36,7 +36,7 @@ describe('Challenge list', () => {
         const links = root.querySelectorAll('a.challenge-card');
         expect(links).toHaveLength(1);
         expect(links[0]?.getAttribute('href')).toBe('/challenges/hot-reads');
-        expect(root.querySelectorAll('.challenge-card.locked')).toHaveLength(9);
+        expect(root.querySelectorAll('.challenge-card.locked')).toHaveLength(CHALLENGE_DEFINITIONS.length - 1);
         expect(text(links[0])).toContain('SLO 800 ms · Budget $215');
     });
 

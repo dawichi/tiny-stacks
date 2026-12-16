@@ -15,14 +15,17 @@ export type Concept =
     | 'async-writes'
     | 'gateway-auth'
     | 'path-rules'
-    | 'rate-limiting';
+    | 'rate-limiting'
+    | 'read-replicas'
+    | 'sharding'
+    | 'autoscaling';
 
 // ── Conditions ───────────────────────────────────────────────────────
 
 export type ConditionOperator = '>=' | '<=' | '<' | '>' | '==';
 
 /** Topology checks, evaluated on the board as the player builds it */
-export type TopologyMetric = 'pathExists' | 'pathNotExists' | 'filteredPathExists' | 'allEdgesTo';
+export type TopologyMetric = 'pathExists' | 'pathNotExists' | 'filteredPathExists' | 'allEdgesTo' | 'writesPartitioned';
 
 /** Outcome checks, evaluated on the results of a deploy run */
 export type RunMetric = keyof Pick<
@@ -39,6 +42,8 @@ export interface TopologyCondition {
     path: ServiceType[];
     /** For 'filteredPathExists': the hop's route rule must allow EXACTLY these methods */
     requiredMethods?: RequestMethod[];
+    /** For 'writesPartitioned': the resource families whose writes must each land in one Database */
+    resources?: string[];
 }
 
 /** A threshold on a deploy run metric */

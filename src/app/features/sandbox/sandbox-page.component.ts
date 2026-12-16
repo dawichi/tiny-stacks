@@ -160,6 +160,7 @@ export class SandboxPageComponent implements OnInit, OnDestroy {
     ngOnInit(): void {
         this.simulation.stop();
         this.simulation.sandboxMode.set(true);
+        this.gameState.autoscaleAvailable.set(true);
 
         const code = this.route.snapshot.queryParamMap.get(BOARD_QUERY_PARAM);
         if (code !== null) {
@@ -186,6 +187,7 @@ export class SandboxPageComponent implements OnInit, OnDestroy {
         if (!this.viewingShared()) this.persistBoard();
         this.persistenceReady.set(false);
         this.simulation.sandboxMode.set(false);
+        this.gameState.autoscaleAvailable.set(false);
         this.simulation.stop();
     }
 

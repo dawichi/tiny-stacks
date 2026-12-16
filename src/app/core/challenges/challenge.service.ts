@@ -15,7 +15,13 @@ import type {
     RequirementResult,
 } from './challenge.model';
 import { CHALLENGE_DEFINITIONS } from './challenge-definitions';
-import { buildChallengeSetup, isBetterRun, scoreDeploy, topologyRequirements } from './challenge-evaluation';
+import {
+    buildChallengeSetup,
+    isBetterRun,
+    offersAutoscale,
+    scoreDeploy,
+    topologyRequirements,
+} from './challenge-evaluation';
 import { type FitProblem, fitBoardToLevel } from './shared-board';
 
 /** Build: the player edits the board under baseline traffic. Deploying: scripted run, board locked. */
@@ -90,6 +96,7 @@ export class ChallengeService {
 
         const setup = buildChallengeSetup(def);
         this.gameState.loadBoard(setup.board, setup.serviceIds);
+        this.gameState.autoscaleAvailable.set(offersAutoscale(def));
         this.tickEngine.trafficOverrides.set(setup.traffic);
         this.tickEngine.seed(seedFromString(def.id));
         this.outages = setup.outages;
@@ -112,6 +119,7 @@ export class ChallengeService {
         this.lastReport.set(null);
         this.outages = [];
         this.gameState.reset();
+        this.gameState.autoscaleAvailable.set(false);
     }
 
     /** Lock the board and run the level's scripted traffic from an empty system */

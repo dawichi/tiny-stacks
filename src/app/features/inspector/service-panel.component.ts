@@ -1,7 +1,20 @@
 import { Component, computed, inject } from '@angular/core';
-import { Cloud, Database, Globe, LucideAngularModule, Mail, Server, Split, Trash2, X, Zap } from 'lucide-angular';
+import {
+    Cloud,
+    Database,
+    DatabaseBackup,
+    Globe,
+    LucideAngularModule,
+    Mail,
+    Server,
+    Split,
+    Trash2,
+    X,
+    Zap,
+} from 'lucide-angular';
 import { GameStateService } from '../../core/game/game-state.service';
 import {
+    AUTOSCALE,
     CACHE_SIZE_ORDER,
     CACHE_SIZES,
     type CacheSize,
@@ -45,6 +58,7 @@ export class ServicePanelComponent {
         globe: Globe,
         server: Server,
         database: Database,
+        'database-backup': DatabaseBackup,
         zap: Zap,
         mail: Mail,
         split: Split,
@@ -76,6 +90,11 @@ export class ServicePanelComponent {
 
     protected readonly isCache = computed(() => this.service()?.type === ServiceType.CACHE);
     protected readonly isGateway = computed(() => this.service()?.type === ServiceType.API_GATEWAY);
+    protected readonly canAutoscale = computed(
+        () => this.service()?.type === ServiceType.REST_SERVICE && this.gameState.autoscaleAvailable(),
+    );
+    protected readonly autoscaleOn = computed(() => this.service()?.settings?.autoscale === true);
+    protected readonly autoscale = AUTOSCALE;
     protected readonly cacheSizes = CACHE_SIZE_ORDER.map((size) => ({ size, ...CACHE_SIZES[size] }));
     protected readonly rateLimitMin = RATE_LIMIT_MIN;
     protected readonly rateLimitMax = RATE_LIMIT_MAX;
@@ -186,6 +205,14 @@ export class ServicePanelComponent {
         if (!service || !(input instanceof HTMLInputElement)) return;
         const { rateLimit: _previous, ...rest } = service.settings ?? {};
         this.gameState.updateServiceSettings(service.id, input.checked ? { ...rest, rateLimit: 50 } : rest);
+    }
+
+    protected onToggleAutoscale(event: Event): void {
+        const service = this.service();
+        const input = event.target;
+        if (!service || !(input instanceof HTMLInputElement)) return;
+        const { autoscale: _previous, ...rest } = service.settings ?? {};
+        this.gameState.updateServiceSettings(service.id, input.checked ? { ...rest, autoscale: true } : rest);
     }
 
     protected onRateLimitChange(event: Event): void {

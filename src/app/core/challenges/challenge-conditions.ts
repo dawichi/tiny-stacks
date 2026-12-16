@@ -39,6 +39,11 @@ export function onlyInto(from: ServiceType, to: ServiceType): TopologyCondition 
     return { metric: 'allEdgesTo', operator: '>=', value: 1, path: [from, to] };
 }
 
+/** Writes to each of these resources can only ever land in one Database (path is unused) */
+export function partitioned(...resources: string[]): TopologyCondition {
+    return { metric: 'writesPartitioned', operator: '>=', value: 1, path: [], resources };
+}
+
 /** A threshold on a deploy run metric */
 export function metric(name: RunMetric, operator: ConditionOperator, value: number): MetricCondition {
     return { metric: name, operator, value };

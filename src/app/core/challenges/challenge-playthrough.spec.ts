@@ -56,9 +56,9 @@ describe('Challenge campaign through the app services', () => {
         return result;
     }
 
-    it('plays all ten levels in order with the intended boards and unlocks each next level', () => {
+    it('plays every level in order with the intended boards and unlocks each next level', () => {
         const ids = CHALLENGE_DEFINITIONS.map((d) => d.id);
-        expect(ids).toHaveLength(10);
+        expect(ids).toHaveLength(13);
 
         for (const [index, id] of ids.entries()) {
             expect(challenges.isUnlocked(id)).toBe(true);
@@ -82,7 +82,7 @@ describe('Challenge campaign through the app services', () => {
 
         const stored = JSON.parse(localStorage.getItem(StorageKeys.CHALLENGE_PROGRESS) ?? '{}');
         expect(stored.version).toBe(CHALLENGE_PROGRESS_VERSION);
-        expect(Object.keys(stored.levels)).toHaveLength(10);
+        expect(Object.keys(stored.levels)).toHaveLength(ids.length);
     });
 
     it('scores every starting board the same as the harness (at most one star)', () => {

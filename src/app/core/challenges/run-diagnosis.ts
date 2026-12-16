@@ -1,5 +1,7 @@
 import type { Board, PlacedService } from '../game/game-state.service';
 import {
+    AUTOSCALE,
+    autoscales,
     CACHE_SIZE_ORDER,
     CACHE_SIZES,
     type CacheSize,
@@ -112,7 +114,7 @@ function describeFailure(
             const peak = Math.round((ctx.stats.get(serviceId)?.peakLoad ?? 1) * 100);
             return {
                 title: `${name} ran out of room`,
-                detail: `${requests} turned away because its queue was full (peak load ${peak}%). ${capacityHint(type)}`,
+                detail: `${requests} turned away because its queue was full (peak load ${peak}%). ${capacityHint(ctx, serviceId)}`,
             };
         }
         case 'down':
@@ -135,6 +137,11 @@ function describeFailure(
                 title: `The rate limit rejected ${requests}`,
                 detail: `Real users were turned away at ${name}. Raise the limit, or add capacity behind it so a higher limit is safe.`,
             };
+        case 'readOnly':
+            return {
+                title: `${name} can't take writes`,
+                detail: `${requests} ${count === 1 ? 'was a write' : 'were writes'}. A Read Replica only answers reads: give the connection into it a GET-only rule and send writes to the Database.`,
+            };
         case 'needsAnswer':
             return {
                 title: `${name} can't answer ${requests}`,
@@ -148,12 +155,12 @@ function describeFailure(
         case 'timeout':
             return {
                 title: `Clients gave up waiting at ${name}`,
-                detail: `${requests} took longer than the client timeout while there. ${retriesAmplify(ctx) ? 'Every timeout comes back as a retry and piles on more load: a Gateway rate limit turns the surge away early instead.' : capacityHint(type)}`,
+                detail: `${requests} took longer than the client timeout while there. ${retriesAmplify(ctx) ? 'Every timeout comes back as a retry and piles on more load: a Gateway rate limit turns the surge away early instead.' : capacityHint(ctx, serviceId)}`,
             };
         case 'unfinished':
             return {
                 title: `${name} was still busy when the run ended`,
-                detail: `${requests} never got an answer and count as failures. ${capacityHint(type)}`,
+                detail: `${requests} never got an answer and count as failures. ${capacityHint(ctx, serviceId)}`,
             };
     }
 }
@@ -174,11 +181,28 @@ function retriesAmplify(ctx: Context): boolean {
     return ctx.def.traffic.some((t) => (t.pattern.retries ?? 0) > 0);
 }
 
-function capacityHint(type: ServiceType | undefined): string {
-    switch (type) {
+/** What adds capacity at this service, in the terms of what the level offers */
+function capacityHint(ctx: Context, serviceId: string): string {
+    const svc = ctx.byId.get(serviceId);
+    const offers = (type: ServiceType) => ctx.def.palette.includes(type);
+    switch (svc?.type) {
         case ServiceType.DATABASE:
+            if (offers(ServiceType.DATABASE)) {
+                return 'Reads can be cached, but writes only scale by splitting them: add a Database and give each resource one home with path rules.';
+            }
+            if (offers(ServiceType.READ_REPLICA)) {
+                return 'Send reads to Read Replicas with GET-only rules, so only writes reach the Database.';
+            }
             return 'Serve repeated reads from a Cache, or move writes that can wait onto a Message Queue.';
+        case ServiceType.READ_REPLICA:
+            return 'Add another Read Replica and split reads between them.';
         case ServiceType.REST_SERVICE:
+            if (autoscales(svc.type, svc.settings)) {
+                return `New instances take ${AUTOSCALE.warmupMs / 1000} s to warm up, and it stops at ${AUTOSCALE.maxInstances}: a jump faster than that outruns it.`;
+            }
+            if (ctx.def.teaches.includes('autoscaling') || ctx.def.uses.includes('autoscaling')) {
+                return 'Turn on autoscaling in its inspector, so instances follow the load.';
+            }
             return 'Run more replicas behind a Load Balancer.';
         case ServiceType.CACHE:
             return 'A bigger Cache keeps more keys, so fewer reads go past it.';
@@ -210,7 +234,7 @@ function latencyFindings(ctx: Context): RunFinding[] {
             tone: 'problem',
             serviceId: slowest.serviceId,
             title: `Most of the waiting happened at ${name}`,
-            detail: `${share}% of the time requests spent in services, about ${perRequest} ms each.${when} ${capacityHint(ctx.byId.get(slowest.serviceId)?.type)}`,
+            detail: `${share}% of the time requests spent in services, about ${perRequest} ms each.${when} ${capacityHint(ctx, slowest.serviceId)}`,
         },
     ];
 }
@@ -242,7 +266,7 @@ function costFindings(ctx: Context): RunFinding[] {
         .map((s) => ({
             serviceId: s.id as string | undefined,
             label: ctx.labels.get(s.id) ?? '',
-            cost: serviceCostPerSecond(s.type, s.settings) * seconds,
+            cost: ctx.stats.get(s.id)?.cost ?? serviceCostPerSecond(s.type, s.settings) * seconds,
         }));
     const dbCost = summary.dbOperations * DB_OPERATION_COST;
     if (dbCost > 0) items.push({ serviceId: undefined, label: 'Database operations', cost: dbCost });
@@ -282,10 +306,13 @@ function presetCacheSize(ctx: Context, svc: PlacedService): CacheSize {
     return cacheSizeOf(preset?.settings);
 }
 
-/** Replicated slow workers (REST Services, Databases) whose combined busy time fits in one fewer of them */
+/** Replicated slow workers whose combined busy time fits in one fewer of them (autoscaled ones size themselves) */
 function spareReplica(ctx: Context): { name: string; count: number; utilization: number } | undefined {
-    for (const type of [ServiceType.REST_SERVICE, ServiceType.DATABASE]) {
-        const replicas = ctx.report.services.filter((s) => ctx.byId.get(s.serviceId)?.type === type);
+    for (const type of [ServiceType.REST_SERVICE, ServiceType.DATABASE, ServiceType.READ_REPLICA]) {
+        const replicas = ctx.report.services.filter((s) => {
+            const svc = ctx.byId.get(s.serviceId);
+            return svc?.type === type && !autoscales(svc.type, svc.settings);
+        });
         if (replicas.length < 2) continue;
         const total = replicas.reduce((sum, s) => sum + s.utilization, 0);
         if (total / (replicas.length - 1) < SPARE_UTILIZATION) {

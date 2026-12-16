@@ -1,8 +1,10 @@
 import type { Board, PlacedService } from '../game/game-state.service';
+import { autoscales } from '../game/service-types.config';
 import type { ChallengeDefinition } from './challenge.model';
+import { offersAutoscale } from './challenge-evaluation';
 
 /** Why a board can't be loaded into a level, in words for the player */
-export type FitProblem = 'missingPreset' | 'notInPalette' | 'overLimit';
+export type FitProblem = 'missingPreset' | 'notInPalette' | 'overLimit' | 'setting';
 
 export type FitResult = { ok: true; board: Board } | { ok: false; problem: FitProblem };
 
@@ -20,6 +22,10 @@ export function fitBoardToLevel(def: ChallengeDefinition, presets: PlacedService
         );
         if (!match) return { ok: false, problem: 'missingPreset' };
         idMap.set(match.id, preset.id);
+    }
+
+    if (!offersAutoscale(def) && shared.services.some((s) => autoscales(s.type, s.settings))) {
+        return { ok: false, problem: 'setting' };
     }
 
     const placed = new Map<string, number>();
@@ -50,4 +56,5 @@ export const FIT_PROBLEM_MESSAGES: Record<FitProblem, string> = {
     missingPreset: "This board doesn't match the level: a pre-placed service is missing or was moved.",
     notInPalette: 'This board uses a service this level does not offer.',
     overLimit: 'This board uses more of a service than this level allows.',
+    setting: 'This board turns on autoscaling, which this level does not offer.',
 };

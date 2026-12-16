@@ -9,10 +9,12 @@ tiny-stacks is a browser-only Angular game. Vercel serves the built frontend; th
 | `/` | Home | Links to the optional tutorial, Sandbox, and Challenges. |
 | `/tutorial` | Tutorial | Loads its guided board; completion is stored locally. |
 | `/sandbox` | Sandbox | Loads an editable example or the player's saved board and Origin rates. With `?board=`, shows a shared board without saving it until the player keeps it. |
-| `/challenges` | Challenge list | Shows ten levels in six chapters, unlocked progressively, with the personal-best cost per level. |
+| `/challenges` | Challenge list | Shows thirteen levels in eight chapters, unlocked progressively, with the personal-best cost per level. |
 | `/challenges/:id` | Challenge | Loads a challenge-owned board; deploy locks editing and scores the scripted run. With `?board=`, starts from a shared board that fits the level. Locked levels redirect to the list. |
 
 Tutorial is recommended and optional. Sandbox and the first Challenge are available without completing it.
+
+The home page ships in the initial bundle; every other route is lazy-loaded (`loadComponent` in `app.routes.ts`), so the first visit downloads only what the home page needs.
 
 ## Application boundaries
 

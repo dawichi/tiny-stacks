@@ -118,6 +118,37 @@
       </div>
     }
 
+    @if (canAutoscale()) {
+      <div class="mb-3 rounded-lg bg-white/55 p-2.5">
+        <label class="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600">
+          Autoscale
+          <input
+            type="checkbox"
+            class="accent-sky-500"
+            [checked]="autoscaleOn()"
+            [disabled]="!editable()"
+            (change)="onToggleAutoscale($event)"
+          />
+        </label>
+        @if (autoscaleOn()) {
+          <p class="mt-1 text-[10px] leading-snug text-slate-600">
+            1 to {{ autoscale.maxInstances }} instances, aiming for {{ autoscale.targetUtilization * 100 }}% busy.
+            New instances take {{ autoscale.warmupMs / 1000 }} s to warm up and bill ${{ costPerSecond() }}/s each from the start.
+          </p>
+          @if (liveVisual(); as live) {
+            <p class="mt-1 text-[11px] font-semibold text-slate-700" aria-live="polite">
+              {{ live.instances }} {{ live.instances === 1 ? 'instance' : 'instances' }}
+              @if (live.warmingInstances > 0) {
+                <span class="font-normal text-slate-600">· {{ live.warmingInstances }} warming up</span>
+              }
+            </p>
+          }
+        } @else {
+          <p class="mt-1 text-[10px] leading-snug text-slate-600">Off. One instance, whatever the load.</p>
+        }
+      </div>
+    }
+
     <!-- Live stats (when simulation running + not Origin) -->
     @if (showLiveStats()) {
       <div class="mb-3">
@@ -182,7 +213,7 @@
         <div class="grid grid-cols-2 gap-1.5">
           <div class="stat-card bg-white/50 rounded-md p-1.5 text-center">
             <div class="text-xs font-semibold text-slate-700">${{ costPerSecond() }}/s</div>
-            <div class="text-[9px] text-slate-600">Cost</div>
+            <div class="text-[9px] text-slate-600">{{ autoscaleOn() && canAutoscale() ? 'Cost per instance' : 'Cost' }}</div>
           </div>
           <div class="stat-card bg-white/50 rounded-md p-1.5 text-center">
             <div class="text-xs font-semibold text-slate-700">{{ config()!.baseProcessingTime }}ms</div>

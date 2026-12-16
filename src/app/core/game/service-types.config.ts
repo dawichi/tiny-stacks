@@ -9,6 +9,7 @@ export enum ServiceType {
     CACHE = 'cache',
     MESSAGE_QUEUE = 'message_queue',
     LOAD_BALANCER = 'load_balancer',
+    READ_REPLICA = 'read_replica',
 }
 
 /**
@@ -86,7 +87,24 @@ export interface ServiceSettings {
     cacheSize?: CacheSize;
     /** API Gateway only: requests per second it lets through. 0 or omitted: unlimited. */
     rateLimit?: number;
+    /** REST Service only: add and remove instances with load (see `AUTOSCALE`) */
+    autoscale?: boolean;
 }
+
+/**
+ * Autoscaling policy for REST Services, target tracking like a cloud autoscaler. Every second it
+ * compares the last second's demand (busy workers plus queued requests) with the capacity, and asks
+ * for enough instances to bring that to `targetUtilization`. New instances bill right away but only
+ * take requests after `warmupMs`. It removes one instance at a time, after `scaleInAfterMs` of
+ * lower demand. Every instance has the service's workers, queue and running cost.
+ */
+export const AUTOSCALE = {
+    maxInstances: 4,
+    targetUtilization: 0.7,
+    intervalMs: 1000,
+    warmupMs: 3000,
+    scaleInAfterMs: 5000,
+} as const;
 
 export function isCacheSize(value: unknown): value is CacheSize {
     return typeof value === 'string' && (CACHE_SIZE_ORDER as readonly string[]).includes(value);
@@ -100,6 +118,11 @@ export function cacheSizeOf(settings: ServiceSettings | undefined): CacheSize {
 export function serviceCostPerSecond(type: ServiceType, settings?: ServiceSettings): number {
     if (type === ServiceType.CACHE) return CACHE_SIZES[cacheSizeOf(settings)].costPerSecond;
     return SERVICE_CONFIGS[type].costPerSecond;
+}
+
+/** Whether a service type takes this setting at all */
+export function autoscales(type: ServiceType, settings: ServiceSettings | undefined): boolean {
+    return type === ServiceType.REST_SERVICE && settings?.autoscale === true;
 }
 
 /** Cost of every request a Database processes (on top of its running cost) */
@@ -239,6 +262,23 @@ export const SERVICE_CONFIGS: Record<ServiceType, ServiceTypeConfig> = {
         maxConcurrency: 50,
         queueSize: 50,
         costPerSecond: 1,
+    },
+
+    [ServiceType.READ_REPLICA]: {
+        type: ServiceType.READ_REPLICA,
+        name: 'Read Replica',
+        description:
+            'A read-only copy of the Database. Answers reads at about 20 req/s, billed per second with no charge per operation. Writes fail here: they must go to the Database.',
+        gridWidth: 2,
+        gridHeight: 2,
+        color: '#C3B8F5', // Periwinkle
+        icon: 'database-backup',
+        ports: [{ cellOffsetX: 0, cellOffsetY: 0, edge: 'west', direction: PortDirection.INPUT }],
+        baseProcessingTime: 100,
+        maxConcurrency: 2,
+        queueSize: 20,
+        costPerSecond: 3,
+        variableProcessing: true,
     },
 };
 

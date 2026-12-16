@@ -10,7 +10,7 @@ import { CHAPTERS, CONCEPT_LABELS } from '../../core/challenges/challenge-defini
 import { diagnoseRun } from '../../core/challenges/run-diagnosis';
 import { FIT_PROBLEM_MESSAGES } from '../../core/challenges/shared-board';
 import { GameStateService } from '../../core/game/game-state.service';
-import { DB_OPERATION_COST, serviceCostPerSecond } from '../../core/game/service-types.config';
+import { autoscales, DB_OPERATION_COST, serviceCostPerSecond } from '../../core/game/service-types.config';
 import { SIM_SPEEDS, TickEngineService } from '../../core/game/tick-engine.service';
 import { BOARD_QUERY_PARAM, encodeBoard } from '../../core/sharing/board-link';
 import { GameBoardComponent } from '../board/game-board.component';
@@ -152,6 +152,10 @@ export class ChallengePageComponent implements OnInit {
             status: req.kind === 'metric' ? 'deploy' : live.get(req.label) ? 'pass' : 'fail',
         }));
     });
+    /** An autoscaled service costs more than the estimate counts: one instance each */
+    protected readonly hasAutoscaling = computed(() =>
+        this.gameState.services().some((s) => autoscales(s.type, s.settings)),
+    );
     /** Running cost of the services on the board over the scripted run (Database operations come on top) */
     protected readonly infrastructureEstimate = computed(() => {
         const challenge = this.challenge();

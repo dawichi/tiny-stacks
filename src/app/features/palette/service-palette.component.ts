@@ -1,5 +1,5 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
-import { Cloud, Database, Globe, LucideAngularModule, Mail, Server, Split, Zap } from 'lucide-angular';
+import { Cloud, Database, DatabaseBackup, Globe, LucideAngularModule, Mail, Server, Split, Zap } from 'lucide-angular';
 import { GameStateService } from '../../core/game/game-state.service';
 import {
     getAllServiceTypes,
@@ -140,6 +140,7 @@ export class ServicePaletteComponent {
         globe: Globe,
         server: Server,
         database: Database,
+        'database-backup': DatabaseBackup,
         zap: Zap,
         mail: Mail,
         split: Split,
