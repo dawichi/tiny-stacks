@@ -31,10 +31,11 @@ Reference for fixed-position panels, toasts, and overlays. Check this map before
 |---------|-------------------|----------|---------|-------|---------|
 | Palette | `app-service-palette` | `bottom-6 left-6` | 50 | w-56 (224px), two-column tiles | Tutorial, Sandbox, Challenges |
 | Inspector | `app-service-inspector` | `right-6 top-1/2 -translate-y-1/2` | 50 | w-64 (256px) | Tutorial, Sandbox, Challenges |
-| Sandbox live metrics | `sandbox-page.component.ts` | `top-28 left-6` | 40 | w-56 (224px) | Sandbox |
+| Sandbox live metrics | `sandbox-page.component.ts` | `top-28 left-6` | 40 | w-56 (224px) | Sandbox (the Shared board panel sits at its top when a link opened the page) |
 | Settings button | `app-settings` via `app.ts` | `bottom-4 right-4` | 50 | 36px | All screens |
 | Tutorial step panel | `tutorial-page.component.html` | `top-28 left-6` | 50 | w-72 (288px) | Tutorial |
 | Challenges objectives | `challenge-page.component.html` | `top-6 left-6` | 50 | w-64 (256px) | Challenges |
+| Personal best | `challenge-page.component.html` header | in the header row, before the speed button | none | auto | Challenges, build phase |
 | Star toasts | `challenge-page.component.html` | `bottom-6 right-72` | 90 | dynamic | Challenges |
 | Tutorial celebration | `tutorial-page.component.html` | `inset-0` | 100 | full screen | Tutorial |
 | Challenge briefing | `challenge-page.component.html` | `inset-0` | 100 | full screen | Challenges |
@@ -58,6 +59,7 @@ The challenge objectives panel and the palette both overlap the board's first co
 
 - The objectives panel must end above row 6 (about 380px from the top). It keeps each requirement and star rule to one line for this reason; the Launch Day panel, with two requirements, is the tallest at about 345px.
 - The palette must start below row 6 (about 490px from the top). A five-service palette starts at about 518px.
+- Nothing else goes in the objectives panel. The personal best lives in the page header for this reason, and the layout test runs every level with a saved best.
 
 `e2e/layout.e2e.ts` enforces both on every level and in the Sandbox, so run `bun run e2e` after adding a requirement, a palette service, or a pre-placed service in columns 0 to 2.
 

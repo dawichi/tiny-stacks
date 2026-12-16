@@ -121,22 +121,76 @@ describe('Challenge campaign through the app services', () => {
         expect(fast.stars).toBe(first.stars);
     });
 
-    it('keeps the best stars and best metrics when a later run is worse', () => {
+    it('keeps the personal best, board included, when a later run is worse', () => {
         const id = 'hot-reads';
         challenges.loadChallenge(id);
         build(id, 'intended');
         const good = deployAndWait();
-        const bestCost = challenges.progress()[id]?.bestCost;
+        const best = challenges.progress()[id];
+        expect(best?.bestBoard).toMatch(/^[A-Za-z0-9_-]+$/);
 
         challenges.loadChallenge(id);
         build(id, 'start');
         const bad = deployAndWait();
         expect(bad.stars).toBeLessThan(good.stars);
 
-        const entry = challenges.progress()[id];
-        expect(entry?.starsEarned).toBe(3);
-        expect(entry?.bestCost).toBe(bestCost);
-        expect(entry?.bestP95).toBe(good.summary.p95Latency);
+        expect(challenges.progress()[id]).toEqual({
+            starsEarned: 3,
+            bestP95: good.summary.p95Latency,
+            bestErrorRate: good.summary.errorRate,
+            bestCost: good.summary.cost,
+            bestBoard: best?.bestBoard,
+        });
+    });
+
+    it('replaces the personal best with a cheaper run at the same stars', () => {
+        const id = 'hot-reads';
+        challenges.loadChallenge(id);
+        build(id, 'overbuilt');
+        const pricey = deployAndWait();
+        challenges.loadChallenge(id);
+        build(id, 'intended');
+        const cheap = deployAndWait();
+        expect(cheap.stars).toBeGreaterThanOrEqual(pricey.stars);
+        expect(cheap.summary.cost).toBeLessThan(pricey.summary.cost);
+        expect(challenges.progress()[id]?.bestCost).toBe(cheap.summary.cost);
+    });
+
+    it('loads the personal-best board back, undoably, and it scores the same', () => {
+        const id = 'scale-out';
+        challenges.loadChallenge(id);
+        build(id, 'intended');
+        const first = deployAndWait();
+        const code = challenges.bestBoardCode(id);
+        if (!code) throw new Error('No personal best saved');
+
+        challenges.loadChallenge(id);
+        const startCount = gameState.services().length;
+        expect(challenges.applyBoardCode(code, true)).toBeNull();
+        expect(gameState.services().length).toBeGreaterThan(startCount);
+        expect(gameState.lockedServiceIds().size).toBe(startCount);
+        expect(deployAndWait().summary).toEqual(first.summary);
+
+        challenges.loadChallenge(id);
+        challenges.applyBoardCode(code, true);
+        gameState.undo();
+        expect(gameState.services().length).toBe(startCount);
+    });
+
+    it('refuses a board for another level, a broken code, and any board mid-deploy', () => {
+        challenges.loadChallenge('scale-out');
+        build('scale-out', 'intended');
+        deployAndWait();
+        const otherLevel = challenges.bestBoardCode('scale-out') ?? '';
+
+        challenges.loadChallenge('hot-reads');
+        const before = gameState.services();
+        expect(challenges.applyBoardCode(otherLevel, true)).toBe('missingPreset');
+        expect(challenges.applyBoardCode('broken!', true)).toBe('invalid');
+        expect(gameState.services()).toBe(before);
+
+        challenges.deploy();
+        expect(challenges.applyBoardCode(otherLevel, true)).toBe('invalid');
     });
 
     it('fails a requirement even when the metrics are fine', () => {

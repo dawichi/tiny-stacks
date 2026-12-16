@@ -6,10 +6,13 @@ import { LEVEL_IDS, openLevel, servicesUnder, unlockAllLevels } from './helpers'
  * hide a pre-placed service (see docs/design/ui-layout.md, "Board clearance for challenge levels").
  */
 test.describe('fixed panels leave the board readable', () => {
+    test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
     for (const id of LEVEL_IDS) {
         test(`${id}: no pre-placed service under the objectives panel or the palette`, async ({ page }) => {
-            await unlockAllLevels(page);
+            await unlockAllLevels(page, { withBest: true });
             await openLevel(page, id);
+            await expect(page.getByRole('region', { name: 'Your best' })).toBeVisible();
             expect(await servicesUnder(page, ['aside', 'app-service-palette .palette'])).toEqual([]);
         });
     }
@@ -17,6 +20,20 @@ test.describe('fixed panels leave the board readable', () => {
     test('sandbox example board: nothing under the live metrics or the palette', async ({ page }) => {
         await page.goto('/sandbox');
         await expect(page.getByRole('button', { name: 'Reset to example' })).toBeVisible();
+        expect(await servicesUnder(page, ['aside', 'app-service-palette .palette'])).toEqual([]);
+    });
+
+    test('sandbox opened from a share link: the shared-board panel covers nothing', async ({ page }) => {
+        await page.goto('/sandbox');
+        const code = await page.evaluate(() => {
+            const state = JSON.parse(localStorage.getItem('tiny-stacks-state') ?? '{}');
+            return state.services?.length;
+        });
+        expect(code).toBe(5);
+        await page.getByRole('button', { name: 'Copy share link' }).click();
+        const link = await page.evaluate(() => navigator.clipboard.readText());
+        await page.goto(link);
+        await expect(page.getByRole('region', { name: 'Shared board' })).toBeVisible();
         expect(await servicesUnder(page, ['aside', 'app-service-palette .palette'])).toEqual([]);
     });
 

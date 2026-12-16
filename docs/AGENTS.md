@@ -26,7 +26,7 @@ This is the canonical project-specific instruction file for AI agents working in
 ## Working rules
 
 - Keep the app browser-only unless the user approves a product and architecture change. It has no backend API or account system.
-- Treat local storage as untrusted input. Preserve validation in `src/app/core/storage/storage-schema.ts` when changing persisted state.
+- Treat local storage and share links as untrusted input. Preserve validation in `src/app/core/storage/storage-schema.ts` when changing persisted state, and keep share links decoding through it (`src/app/core/sharing/board-link.ts`).
 - Keep simulation rules in the framework-independent core, separate from Angular view components.
 - Use Bun and the committed lockfile. Follow current Angular, TypeScript, and Biome patterns in the repository.
 - Do not recreate the removed `.cursor/` rules. The standards contract and these project instructions are the shared guidance.

@@ -197,3 +197,17 @@ export function scoreDeploy(def: ChallengeDefinition, board: Board, summary: Run
 
     return { summary, stars, requirements, requirementsPassed, tiers };
 }
+
+// ── Personal best ────────────────────────────────────────────────────
+
+/** The run that counts as a personal best: more stars, then lower cost, then lower P95 */
+export function isBetterRun(
+    candidate: { stars: number; cost: number; p95: number },
+    best: { stars: number; cost: number | undefined; p95: number | undefined } | undefined,
+): boolean {
+    if (candidate.stars <= 0) return false;
+    if (!best || best.cost === undefined || best.p95 === undefined) return candidate.stars >= (best?.stars ?? 0);
+    if (candidate.stars !== best.stars) return candidate.stars > best.stars;
+    if (candidate.cost !== best.cost) return candidate.cost < best.cost;
+    return candidate.p95 < best.p95;
+}

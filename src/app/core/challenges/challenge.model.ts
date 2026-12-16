@@ -169,15 +169,20 @@ export interface DeployResult {
 
 // ── Player Progress ──────────────────────────────────────────────────
 
-/** Persisted player progress per challenge */
+/**
+ * Persisted player progress per challenge. The `best*` fields all describe one run, the personal
+ * best: the run with the most stars, then the lowest cost, then the lowest P95 (see `isBetterRun`).
+ */
 export interface ChallengeProgressEntry {
     starsEarned: number; // 0-3
-    /** Best p95 latency (ms) measured in a deploy run that earned a star */
+    /** P95 latency (ms) of the personal-best run */
     bestP95?: number;
-    /** Best error rate (%) measured in a deploy run that earned a star */
+    /** Error rate (%) of the personal-best run */
     bestErrorRate?: number;
-    /** Lowest cost measured in a deploy run that earned a star */
+    /** Cost of the personal-best run */
     bestCost?: number;
+    /** The personal-best board, packed with `encodeBoard` */
+    bestBoard?: string;
 }
 
 export type ChallengeProgress = Record<string, ChallengeProgressEntry>;

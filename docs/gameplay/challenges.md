@@ -70,6 +70,18 @@ After a deploy, the results dialog explains the run instead of only scoring it:
 
 Hints are written per cause and service type, so a new service type or failure cause needs its own wording. `run-diagnosis.spec.ts` deploys every level's reference boards and checks the findings: intended boards report no bottleneck, every overbuilt board explains its extra spend, and the starting boards point at the level's lesson.
 
+## Personal best and share links
+
+Each level keeps one personal-best run: the run with the most stars, then the lowest cost, then the lowest P95 (`isBetterRun`). Its P95, error rate, cost, and board are saved together, so they always describe the same run. The challenge header shows the best P95 and cost during the build phase, with **Load** (puts that board back, undoably) and **Share**.
+
+A share link is the level route with a packed board: `/challenges/hot-reads?board=…`. The results dialog can share the board just deployed, and the Sandbox header can share the Sandbox board (with its Origin rates). Opening a link:
+
+- respects progression: a link to a locked level redirects to the list like any other visit;
+- must keep every pre-placed service where the level puts it, and use only the level's palette within its limits (`fitBoardToLevel`); otherwise the briefing says why and the level starts as usual;
+- scores exactly as it did for the sender, because deploys are seeded per level (`shared-board.spec.ts` checks this on every level's intended board).
+
+In the Sandbox, a shared board is shown with a **Shared board** panel and is not saved until the player chooses **Keep it**; **My board** goes back to their own.
+
 ## Progress storage
 
 Challenge progress is stored as `{ version: 2, levels }`. Progress from the previous eight-level design (unversioned) is discarded on load, because its levels and stars no longer mean the same thing.

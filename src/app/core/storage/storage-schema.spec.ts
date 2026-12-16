@@ -1,7 +1,7 @@
 import { ServiceType } from '../game/service-types.config';
 import { RequestMethod } from '../game/sim-types';
 import { CHALLENGE_PROGRESS_VERSION, SANDBOX_STATE_VERSION } from './storage.service';
-import { sanitizeBoard, sanitizeProgress, sanitizeSandboxState } from './storage-schema';
+import { MAX_BOARD_CODE_LENGTH, sanitizeBoard, sanitizeProgress, sanitizeSandboxState } from './storage-schema';
 
 const origin = { id: 'origin-1', type: ServiceType.ORIGIN, gridX: 0, gridY: 0 };
 const rest = { id: 'rest-1', type: ServiceType.REST_SERVICE, gridX: 4, gridY: 0 };
@@ -128,8 +128,9 @@ describe('sanitizeProgress', () => {
             sanitizeProgress({
                 version: CHALLENGE_PROGRESS_VERSION,
                 levels: {
-                    tooManyStars: { starsEarned: 7, bestP95: 120, bestErrorRate: Number.NaN },
-                    negativeStars: { starsEarned: -2, bestCost: -10 },
+                    tooManyStars: { starsEarned: 7, bestP95: 120, bestErrorRate: Number.NaN, bestBoard: 'eyJ2IjoxfQ' },
+                    negativeStars: { starsEarned: -2, bestCost: -10, bestBoard: 'not a code' },
+                    hugeBoard: { starsEarned: 1, bestBoard: 'A'.repeat(MAX_BOARD_CODE_LENGTH + 1) },
                     infiniteStars: { starsEarned: Number.POSITIVE_INFINITY },
                     malformed: { starsEarned: '3' },
                     '': { starsEarned: 2 },
@@ -137,8 +138,9 @@ describe('sanitizeProgress', () => {
                 },
             }),
         ).toEqual({
-            tooManyStars: { starsEarned: 3, bestP95: 120 },
+            tooManyStars: { starsEarned: 3, bestP95: 120, bestBoard: 'eyJ2IjoxfQ' },
             negativeStars: { starsEarned: 0 },
+            hugeBoard: { starsEarned: 1 },
         });
     });
 

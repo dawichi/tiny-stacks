@@ -1,9 +1,10 @@
 import { computed, Injectable, inject, signal } from '@angular/core';
-import { GameStateService } from '../game/game-state.service';
+import { type Board, GameStateService } from '../game/game-state.service';
 import type { ServiceType } from '../game/service-types.config';
 import { seedFromString } from '../game/sim-random';
 import type { RunReport, SimOutage } from '../game/sim-types';
 import { TickEngineService } from '../game/tick-engine.service';
+import { decodeBoard, encodeBoard } from '../sharing/board-link';
 import { CHALLENGE_PROGRESS_VERSION, StorageKeys, StorageService } from '../storage/storage.service';
 import { sanitizeProgress } from '../storage/storage-schema';
 import type {
@@ -14,7 +15,8 @@ import type {
     RequirementResult,
 } from './challenge.model';
 import { CHALLENGE_DEFINITIONS } from './challenge-definitions';
-import { buildChallengeSetup, scoreDeploy, topologyRequirements } from './challenge-evaluation';
+import { buildChallengeSetup, isBetterRun, scoreDeploy, topologyRequirements } from './challenge-evaluation';
+import { type FitProblem, fitBoardToLevel } from './shared-board';
 
 /** Build: the player edits the board under baseline traffic. Deploying: scripted run, board locked. */
 export type ChallengePhase = 'build' | 'deploying' | 'results';
@@ -136,6 +138,30 @@ export class ChallengeService {
         this.phase.set('build');
     }
 
+    /**
+     * Put a packed board (from a share link or the personal best) on the active level, while building.
+     * The level's pre-placed services must be in it, unmoved. Returns why it could not load, or null.
+     * `undoable` records history so the player can undo back to their own board.
+     */
+    applyBoardCode(code: string, undoable: boolean): FitProblem | 'invalid' | null {
+        const challenge = this.activeChallenge();
+        if (!challenge || this.phase() !== 'build') return 'invalid';
+        const decoded = decodeBoard(code);
+        if (!decoded) return 'invalid';
+        const locked = this.gameState.lockedServiceIds();
+        const presets = this.gameState.services().filter((s) => locked.has(s.id));
+        const fit = fitBoardToLevel(challenge, presets, decoded.board);
+        if (!fit.ok) return fit.problem;
+        if (undoable) this.gameState.replaceBoard(fit.board);
+        else this.gameState.loadBoard(fit.board, locked);
+        return null;
+    }
+
+    /** Packed board of the player's best run on a level, if any */
+    bestBoardCode(id: string): string | null {
+        return this.progress()[id]?.bestBoard ?? null;
+    }
+
     // ── Private Methods ────────────────────────────────────────────────
 
     private checkDeploy(): void {
@@ -150,25 +176,25 @@ export class ChallengeService {
         this.lastReport.set(run.report);
         this.phase.set('results');
         this.tickEngine.pause();
-        this.saveProgress(challenge.id, result);
+        this.saveProgress(challenge.id, result, board);
     }
 
-    /** Keep the best star count, and the best value of each metric across runs that earned a star */
-    private saveProgress(id: string, result: DeployResult): void {
+    /** Keep the best star count, and replace the personal best when this run beats it (see `isBetterRun`) */
+    private saveProgress(id: string, result: DeployResult, board: Board): void {
         const current = this.progress();
         const prev = current[id];
         const { summary, stars } = result;
-        const better = (value: number, best: number | undefined) =>
-            best === undefined ? value : Math.min(value, best);
-        const entry: ChallengeProgressEntry = { starsEarned: Math.max(stars, prev?.starsEarned ?? 0) };
-        for (const [key, value, previous] of [
-            ['bestP95', summary.p95Latency, prev?.bestP95],
-            ['bestErrorRate', summary.errorRate, prev?.bestErrorRate],
-            ['bestCost', summary.cost, prev?.bestCost],
-        ] as const) {
-            const best = stars > 0 ? better(value, previous) : previous;
-            if (best !== undefined) entry[key] = best;
-        }
+        const candidate = { stars, cost: summary.cost, p95: summary.p95Latency };
+        const best = prev && { stars: prev.starsEarned, cost: prev.bestCost, p95: prev.bestP95 };
+        const entry: ChallengeProgressEntry = isBetterRun(candidate, best)
+            ? {
+                  starsEarned: stars,
+                  bestP95: summary.p95Latency,
+                  bestErrorRate: summary.errorRate,
+                  bestCost: summary.cost,
+                  bestBoard: encodeBoard(board),
+              }
+            : { ...prev, starsEarned: Math.max(stars, prev?.starsEarned ?? 0) };
         const updated: ChallengeProgress = { ...current, [id]: entry };
         this.progress.set(updated);
         this.storage.setItem(StorageKeys.CHALLENGE_PROGRESS, { version: CHALLENGE_PROGRESS_VERSION, levels: updated });

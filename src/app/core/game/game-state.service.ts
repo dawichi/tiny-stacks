@@ -314,6 +314,16 @@ export class GameStateService {
     }
 
     /**
+     * Swap in a whole board, keeping the locked services and recording history so it can be undone.
+     * The caller must keep every locked service in the new board (see `fitBoardToLevel`).
+     */
+    replaceBoard(board: Board): void {
+        if (!this.editable()) return;
+        this.pushSnapshot();
+        this.restore(board);
+    }
+
+    /**
      * Clear every unlocked service and all connections (records history, so it can be undone)
      */
     clearAll(): void {

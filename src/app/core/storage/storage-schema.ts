@@ -28,6 +28,19 @@ const METHODS = Object.values(RequestMethod) as string[];
 
 const RESOURCE_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 
+/** Longest packed board accepted, from a link or storage. A full 20×14 grid packs well below this. */
+export const MAX_BOARD_CODE_LENGTH = 8000;
+
+/** Shape check for a packed board (see `board-link.ts`); decoding validates the content */
+export function isBoardCode(value: unknown): value is string {
+    return (
+        typeof value === 'string' &&
+        value.length > 0 &&
+        value.length <= MAX_BOARD_CODE_LENGTH &&
+        /^[A-Za-z0-9_-]+$/.test(value)
+    );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -156,6 +169,7 @@ export function sanitizeProgress(raw: unknown): ChallengeProgress {
             const stat = value[key];
             if (typeof stat === 'number' && Number.isFinite(stat) && stat >= 0) entry[key] = stat;
         }
+        if (isBoardCode(value['bestBoard'])) entry.bestBoard = value['bestBoard'];
         progress[id] = entry;
     }
     return progress;

@@ -8,13 +8,16 @@ import { ChallengeService } from '../../core/challenges/challenge.service';
 import { SLO_ERROR_RATE, starTiers, WORKS_ERROR_RATE } from '../../core/challenges/challenge-conditions';
 import { CHAPTERS, CONCEPT_LABELS } from '../../core/challenges/challenge-definitions';
 import { diagnoseRun } from '../../core/challenges/run-diagnosis';
+import { FIT_PROBLEM_MESSAGES } from '../../core/challenges/shared-board';
 import { GameStateService } from '../../core/game/game-state.service';
 import { DB_OPERATION_COST, serviceCostPerSecond } from '../../core/game/service-types.config';
 import { SIM_SPEEDS, TickEngineService } from '../../core/game/tick-engine.service';
+import { BOARD_QUERY_PARAM, encodeBoard } from '../../core/sharing/board-link';
 import { GameBoardComponent } from '../board/game-board.component';
 import { ServiceInspectorComponent } from '../inspector/service-inspector.component';
 import { ServicePaletteComponent } from '../palette/service-palette.component';
 import { ScreenGuardComponent } from '../screen-guard/screen-guard.component';
+import { ShareLinkButtonComponent } from '../sharing/share-link-button.component';
 import { RunReportComponent } from './run-report.component';
 
 @Component({
@@ -28,6 +31,7 @@ import { RunReportComponent } from './run-report.component';
         ServiceInspectorComponent,
         ScreenGuardComponent,
         RunReportComponent,
+        ShareLinkButtonComponent,
     ],
     templateUrl: './challenge-page.component.html',
     styles: [
@@ -78,6 +82,18 @@ export class ChallengePageComponent implements OnInit {
     protected readonly metrics = this.tickEngine.metrics;
     protected readonly speed = this.tickEngine.speed;
     protected readonly showBriefing = signal(true);
+    /** Outcome of the last board loaded from a link or the personal best, shown to the player */
+    protected readonly boardNotice = signal<{ tone: 'info' | 'problem'; text: string } | null>(null);
+    protected readonly shareCode = computed(() =>
+        encodeBoard({ services: this.gameState.services(), connections: this.gameState.connections() }),
+    );
+    protected readonly sharePath = computed(() => ['/challenges', this.challenge()?.id ?? '']);
+    protected readonly personalBest = computed(() => {
+        const challenge = this.challenge();
+        const entry = challenge ? this.challengeService.progress()[challenge.id] : undefined;
+        if (!entry?.bestBoard || entry.bestCost === undefined || entry.bestP95 === undefined) return null;
+        return { stars: entry.starsEarned, cost: entry.bestCost, p95: entry.bestP95, code: entry.bestBoard };
+    });
 
     protected readonly allowedResources = this.challengeService.availableResources;
     protected readonly liveRequirements = this.challengeService.liveRequirements;
@@ -207,7 +223,22 @@ export class ChallengePageComponent implements OnInit {
                 return;
             }
             this.showBriefing.set(true);
+            this.boardNotice.set(null);
             this.tickEngine.speed.set(1);
+
+            const code = this.route.snapshot.queryParamMap.get(BOARD_QUERY_PARAM);
+            if (code !== null) {
+                this.router.navigate([], {
+                    relativeTo: this.route,
+                    queryParams: { [BOARD_QUERY_PARAM]: null },
+                    replaceUrl: true,
+                });
+                this.applyBoardCode(
+                    code,
+                    false,
+                    'This level opens with a shared board. Deploy it to see how it scores.',
+                );
+            }
         });
 
         this.destroyRef.onDestroy(() => this.challengeService.unloadChallenge());
@@ -232,7 +263,24 @@ export class ChallengePageComponent implements OnInit {
 
     protected onRetry(): void {
         const current = this.challenge();
-        if (current && this.challengeService.loadChallenge(current.id)) this.showBriefing.set(true);
+        if (current && this.challengeService.loadChallenge(current.id)) {
+            this.boardNotice.set(null);
+            this.showBriefing.set(true);
+        }
+    }
+
+    /** Put the personal-best board back on the level (undoable) */
+    protected onLoadBest(): void {
+        const best = this.personalBest();
+        if (best) this.applyBoardCode(best.code, true, 'Loaded your best board. Undo brings yours back.');
+    }
+
+    private applyBoardCode(code: string, undoable: boolean, loadedText: string): void {
+        const problem = this.challengeService.applyBoardCode(code, undoable);
+        if (problem === null) this.boardNotice.set({ tone: 'info', text: loadedText });
+        else if (problem === 'invalid') {
+            this.boardNotice.set({ tone: 'problem', text: 'That board link is broken, so the level starts as usual.' });
+        } else this.boardNotice.set({ tone: 'problem', text: FIT_PROBLEM_MESSAGES[problem] });
     }
 
     protected onNextLevel(): void {

@@ -23,6 +23,29 @@
       }
     </div>
 
+    @if (!showBriefing() && phase() === 'build' && personalBest(); as best) {
+      <section class="flex shrink-0 items-center gap-1 rounded-lg bg-white/70 py-1 pl-2.5 pr-1 shadow-sm" aria-labelledby="personal-best-title">
+        <h2 id="personal-best-title" class="sr-only">Your best</h2>
+        <p class="mr-1 whitespace-nowrap text-[11px] text-slate-700">
+          <span class="font-semibold">Best</span> {{ best.p95 | number: '1.0-0' }} ms · ${{ best.cost | number: '1.0-0' }}
+        </p>
+        <button
+          type="button"
+          class="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
+          aria-label="Load best board"
+          (click)="onLoadBest()"
+        >
+          Load
+        </button>
+        <app-share-link-button
+          [path]="sharePath()"
+          [code]="best.code"
+          label="Share"
+          ariaLabel="Share best board"
+          buttonClass="flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
+        />
+      </section>
+    }
     @if (!showBriefing()) {
       <button
         class="rounded-lg bg-white/70 px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm hover:bg-white"
@@ -124,6 +147,8 @@
           </li>
         }
       </ul>
+
+      <span class="sr-only" role="status">{{ phase() === 'build' ? (boardNotice()?.text ?? '') : '' }}</span>
     </aside>
   }
 
@@ -147,6 +172,15 @@
           </p>
         }
         <p class="mb-5 text-sm leading-relaxed text-slate-600">{{ challenge()?.briefing }}</p>
+
+        @if (boardNotice(); as notice) {
+          <p
+            class="mb-5 rounded-lg border p-3 text-xs"
+            [class]="notice.tone === 'info' ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-rose-200 bg-rose-50 text-rose-800'"
+          >
+            {{ notice.text }}
+          </p>
+        }
 
         <div class="mb-5 grid grid-cols-2 gap-2">
           <div class="rounded-lg bg-slate-50 p-2.5">
@@ -262,6 +296,15 @@
               </div>
             </article>
           }
+        </div>
+
+        <div class="mb-3 flex justify-end">
+          <app-share-link-button
+            [path]="sharePath()"
+            [code]="shareCode()"
+            label="Share this board"
+            buttonClass="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+          />
         </div>
 
         <div class="flex flex-wrap gap-2">

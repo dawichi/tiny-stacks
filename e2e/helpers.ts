@@ -3,9 +3,13 @@ import { CHALLENGE_DEFINITIONS } from '../src/app/core/challenges/challenge-defi
 
 export const LEVEL_IDS = CHALLENGE_DEFINITIONS.map((d) => d.id);
 
-/** Unlock every level before the app boots: one star on each, in the v2 progress format */
-export async function unlockAllLevels(page: Page): Promise<void> {
-    const levels = Object.fromEntries(LEVEL_IDS.map((id) => [id, { starsEarned: 1 }]));
+/**
+ * Unlock every level before the app boots: one star on each, in the v2 progress format.
+ * `withBest` also saves a personal best with wide numbers, so the sidebar shows its tallest form.
+ */
+export async function unlockAllLevels(page: Page, { withBest = false } = {}): Promise<void> {
+    const best = { bestP95: 9999, bestErrorRate: 0, bestCost: 9999, bestBoard: 'eyJ2IjoxfQ' };
+    const levels = Object.fromEntries(LEVEL_IDS.map((id) => [id, { starsEarned: 1, ...(withBest ? best : {}) }]));
     await page.addInitScript(
         (value) => {
             localStorage.setItem('tiny-stacks-challenge-progress', value);
@@ -22,6 +26,48 @@ export function trackErrors(page: Page): string[] {
     });
     page.on('pageerror', (err) => errors.push(err.message));
     return errors;
+}
+
+/**
+ * Hot Reads' intended board, by pointer: drag a Cache from the palette, wire it between the REST
+ * Service and the Database, remove the bypass, and set 4x speed. The harness scores it ★3 at $198.
+ */
+export async function buildHotReadsByHand(page: Page): Promise<void> {
+    const board = page.getByRole('region', { name: 'Network design board' });
+    await page.getByRole('button', { name: /Choose Cache for placement/ }).dragTo(board, {
+        targetPosition: { x: 520, y: 360 },
+    });
+    await expect(page.getByRole('group', { name: /^Cache\. Column/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Choose Cache for placement, 0 remaining/ })).toBeDisabled();
+
+    // Players connect by dragging from one port to another
+    const wire = async (from: string, to: string) => {
+        await page.getByRole('button', { name: from }).hover();
+        await page.mouse.down();
+        await page.getByRole('button', { name: to }).hover();
+        await page.mouse.up();
+    };
+    await wire('REST Service output port 2', 'Cache input port 1');
+    await wire('Cache output port 2', 'Database bidirectional port 1');
+    await expect(page.getByRole('button', { name: 'Connection from REST Service to Cache' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Connection from Cache to Database' })).toBeVisible();
+
+    // Click on the cable itself: the midpoint along the curve, not the middle of its bounding box
+    const bypass = page.getByRole('button', { name: 'Connection from REST Service to Database' });
+    const point = await bypass.evaluate((el) => {
+        const path = el as unknown as SVGPathElement;
+        const mid = path.getPointAtLength(path.getTotalLength() / 2);
+        const screen = mid.matrixTransform(path.getScreenCTM() ?? undefined);
+        return { x: screen.x, y: screen.y };
+    });
+    await page.mouse.click(point.x, point.y);
+    await page.keyboard.press('Delete');
+    await expect(page.getByRole('button', { name: 'Connection from REST Service to Database' })).toHaveCount(0);
+
+    const speed = page.getByRole('button', { name: 'Change simulation speed' });
+    await speed.click();
+    await speed.click();
+    await expect(speed).toHaveText('4×');
 }
 
 export async function openLevel(page: Page, id: string): Promise<void> {

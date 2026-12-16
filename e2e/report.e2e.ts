@@ -23,9 +23,9 @@ test('a failed deploy explains its bottleneck and draws the timeline', async ({ 
 
     const chart = results.getByRole('img', { name: /Deploy timeline over \d+ seconds/ });
     await expect(chart).toBeVisible();
-    const box = await chart.boundingBox();
-    if (!box) throw new Error('timeline has no box');
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    // The dialog focuses its primary button (and may scroll) after opening: hover() measures the chart where it is now
+    await expect(results.getByRole('button', { name: 'Keep building' })).toBeFocused();
+    await chart.hover();
     await expect(results.getByText(/\d+ answered, \d+ failed/)).toBeVisible();
 
     // The report must fit the dialog without horizontal scrolling
