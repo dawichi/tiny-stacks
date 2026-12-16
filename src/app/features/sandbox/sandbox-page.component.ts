@@ -56,7 +56,8 @@ import { ShareLinkButtonComponent } from '../sharing/share-link-button.component
         </button>
       </header>
 
-      <div class="flex justify-center">
+      <!-- Centred in the space right of the fixed panels, so they never cover the board at any window height -->
+      <div class="flex justify-center-safe pl-56">
         <app-game-board />
       </div>
 

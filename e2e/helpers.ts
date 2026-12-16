@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { type BrowserContext, expect, type Page } from '@playwright/test';
 import { CHALLENGE_DEFINITIONS } from '../src/app/core/challenges/challenge-definitions';
 
 export const LEVEL_IDS = CHALLENGE_DEFINITIONS.map((d) => d.id);
@@ -17,6 +17,36 @@ export async function unlockAllLevels(page: Page, { withBest = false } = {}): Pr
         JSON.stringify({ version: 2, levels }),
     );
 }
+
+/**
+ * Remember every text the app copies, and still let the real clipboard write run. Only Chromium
+ * lets a test read the clipboard back, so the specs read this record instead and run in any engine.
+ */
+export async function recordClipboard(target: BrowserContext | Page): Promise<void> {
+    await target.addInitScript(() => {
+        const clipboard = navigator.clipboard;
+        if (!clipboard) return;
+        const write = clipboard.writeText.bind(clipboard);
+        clipboard.writeText = (text: string) => {
+            (window as unknown as { lastCopied?: string }).lastCopied = text;
+            return write(text).catch(() => undefined);
+        };
+    });
+}
+
+/** The text the app copied last (see `recordClipboard`) */
+export async function lastCopied(page: Page): Promise<string> {
+    await expect
+        .poll(() => page.evaluate(() => (window as unknown as { lastCopied?: string }).lastCopied))
+        .toBeTruthy();
+    return page.evaluate(() => (window as unknown as { lastCopied?: string }).lastCopied ?? '');
+}
+
+/** Clipboard permissions for the tests: only Chromium knows these names */
+export const CLIPBOARD_PERMISSIONS = async (
+    { browserName }: { browserName: string },
+    use: (permissions: string[]) => Promise<void>,
+): Promise<void> => use(browserName === 'chromium' ? ['clipboard-read', 'clipboard-write'] : []);
 
 /** Collect console errors and uncaught exceptions so a test can assert the page stayed clean */
 export function trackErrors(page: Page): string[] {

@@ -101,8 +101,8 @@ const PRODUCT_LABELS: Record<ProductKeys, string> = {
       </header>
 
       @if (tab() === 'board') {
-        <!-- The editor palette lists every service, so it is taller than a level's: the board sits right of both panels -->
-        <div class="flex justify-center pl-48">
+        <!-- Centred in the space right of the fixed panels, so they never cover the board at any window height -->
+        <div class="flex justify-center-safe pl-56">
           <app-game-board [availableResources]="boardResources" />
         </div>
         <app-service-palette [availableResources]="boardResources" />

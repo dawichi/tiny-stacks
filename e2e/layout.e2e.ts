@@ -5,14 +5,23 @@ import {
     MAX_PALETTE_SIZE,
     PLACEABLE_TYPES,
 } from '../src/app/core/challenges/custom-level';
-import { LEVEL_IDS, openLevel, servicesUnder, unlockAllLevels } from './helpers';
+import {
+    CLIPBOARD_PERMISSIONS,
+    LEVEL_IDS,
+    lastCopied,
+    openLevel,
+    recordClipboard,
+    servicesUnder,
+    unlockAllLevels,
+} from './helpers';
 
 /**
  * The objectives panel and the palette are fixed over the board's first columns. They must never
  * hide a pre-placed service (see docs/design/ui-layout.md, "Board clearance for challenge levels").
  */
 test.describe('fixed panels leave the board readable', () => {
-    test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+    test.use({ permissions: CLIPBOARD_PERMISSIONS });
+    test.beforeEach(({ context }) => recordClipboard(context));
 
     for (const id of LEVEL_IDS) {
         test(`${id}: no pre-placed service under the objectives panel or the palette`, async ({ page }) => {
@@ -38,7 +47,7 @@ test.describe('fixed panels leave the board readable', () => {
             )
             .toBe(5);
         await page.getByRole('button', { name: 'Copy share link' }).click();
-        const link = await page.evaluate(() => navigator.clipboard.readText());
+        const link = await lastCopied(page);
         await page.goto(link);
         await expect(page.getByRole('region', { name: 'Shared board' })).toBeVisible();
         expect(await servicesUnder(page, ['aside', 'app-service-palette .palette'])).toEqual([]);
@@ -67,4 +76,26 @@ test.describe('fixed panels leave the board readable', () => {
         );
         expect(wrapped).toEqual([]);
     });
+});
+
+/** A common laptop window once the browser's own bars are drawn: shorter than the board and the header */
+test('in a short 1366×650 window the panels cover nothing on any level, the Sandbox, or the editor', async ({
+    page,
+}) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1366, height: 650 });
+    await unlockAllLevels(page, { withBest: true });
+    const covered: string[] = [];
+    for (const id of LEVEL_IDS) {
+        await openLevel(page, id);
+        for (const name of await servicesUnder(page, ['aside', 'app-service-palette .palette']))
+            covered.push(`${id}: ${name}`);
+    }
+    for (const route of ['/sandbox', '/editor']) {
+        await page.goto(route);
+        await expect(page.getByRole('region', { name: 'Network design board' })).toBeVisible();
+        for (const name of await servicesUnder(page, ['aside', 'app-service-palette .palette']))
+            covered.push(`${route}: ${name}`);
+    }
+    expect(covered).toEqual([]);
 });

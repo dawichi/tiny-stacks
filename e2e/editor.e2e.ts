@@ -4,9 +4,10 @@ import { applyFixture } from '../src/app/core/challenges/challenge-fixtures';
 import { type CustomLevel, customDefinition, decodeLevel } from '../src/app/core/challenges/custom-level';
 import { ServiceType } from '../src/app/core/game/service-types.config';
 import { encodeBoard } from '../src/app/core/sharing/board-link';
-import { servicesUnder, trackErrors } from './helpers';
+import { CLIPBOARD_PERMISSIONS, lastCopied, recordClipboard, servicesUnder, trackErrors } from './helpers';
 
-test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+test.use({ permissions: CLIPBOARD_PERMISSIONS });
+test.beforeEach(({ context }) => recordClipboard(context));
 
 /** Cache for reads and a Queue for orders: solves the editor's starting level */
 function solutionCode(level: CustomLevel): string {
@@ -86,7 +87,7 @@ test('a level goes from the editor through a test run to a link that plays the s
     await expect(ready).toContainText('SLO: P95 under 800 ms. Budget: $335.');
     await expect(results).toContainText('$289 / $335');
     await ready.getByRole('button', { name: 'Copy level link' }).click();
-    const link = await page.evaluate(() => navigator.clipboard.readText());
+    const link = await lastCopied(page);
     expect(link).toMatch(/\/challenges\/custom\?level=/);
     expect(errors).toEqual([]);
 

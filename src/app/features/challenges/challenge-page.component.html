@@ -59,7 +59,8 @@
     }
   </header>
 
-  <div class="flex justify-center">
+  <!-- Centred in the space right of the fixed panels, so they never cover the board at any window height -->
+  <div class="flex justify-center-safe pl-64">
     <app-game-board [availableResources]="allowedResources()" />
   </div>
 

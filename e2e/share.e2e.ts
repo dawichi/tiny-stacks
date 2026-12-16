@@ -1,10 +1,11 @@
 import { type Browser, expect, type Page, test } from '@playwright/test';
-import { buildHotReadsByHand, trackErrors } from './helpers';
+import { buildHotReadsByHand, CLIPBOARD_PERMISSIONS, lastCopied, recordClipboard, trackErrors } from './helpers';
 
-test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+test.use({ permissions: CLIPBOARD_PERMISSIONS });
+test.beforeEach(({ context }) => recordClipboard(context));
 
 async function readClipboard(page: Page): Promise<string> {
-    return page.evaluate(() => navigator.clipboard.readText());
+    return lastCopied(page);
 }
 
 /** A different player: a new browser context with its own (empty) localStorage */
@@ -12,8 +13,8 @@ async function freshPlayer(browser: Browser, baseURL: string | undefined): Promi
     const context = await browser.newContext({
         ...(baseURL ? { baseURL } : {}),
         viewport: { width: 1280, height: 800 },
-        permissions: ['clipboard-read', 'clipboard-write'],
     });
+    await recordClipboard(context);
     return context.newPage();
 }
 

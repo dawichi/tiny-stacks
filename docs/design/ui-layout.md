@@ -55,7 +55,9 @@ Reference for fixed-position panels, toasts, and overlays. Check this map before
 
 ## Board clearance for challenge levels
 
-The challenge objectives panel and the palette both overlap the board's first columns. Every level places its Origin at column 0, row 6, so both panels must stay clear of that spot at a 1280×800 viewport:
+The challenge page, the Sandbox, and the editor centre the board in the space right of their fixed left panels (`justify-center-safe` with `pl-64` on challenges, `pl-56` in the Sandbox and the editor). The page padding plus that offset puts the board's left edge just past the panels, so from 1280px wide the panels never cover the board, at any window height (checked down to 600px tall). Narrower windows scroll sideways instead.
+
+The rules below are a second line of defence for windows narrower than 1280px, where the board slides back under the panels. Every level places its Origin at column 0, row 6, so both panels stay clear of that spot when they overlap the board's first columns:
 
 - The objectives panel must end above row 6 (about 380px from the top). It keeps each requirement and star rule to one line for this reason; the Launch Day panel, with two requirements, is the tallest at about 345px.
 - The palette must start below row 6 (about 490px from the top). A five-service palette starts at about 518px.
@@ -63,7 +65,7 @@ The challenge objectives panel and the palette both overlap the board's first co
 
 `e2e/layout.e2e.ts` enforces both on every level and in the Sandbox, so run `bun run e2e` after adding a requirement, a palette service, or a pre-placed service in columns 0 to 2.
 
-Custom levels keep the same rule: the editor requires the Origin at column 0, row 6, other starting services from column 3, and at most six placeable types (three palette rows). The editor itself offers all seven types, a fourth palette row that would cover the Origin, so the editor page shifts its board right of the palette (`pl-48`). The layout test checks the tallest custom level (six types and every rule).
+Custom levels keep the same rule: the editor requires the Origin at column 0, row 6, other starting services from column 3, and at most six placeable types (three palette rows). The editor itself offers all seven types, a fourth palette row, which the board offset keeps clear. The layout test checks the tallest custom level (six types and every rule).
 
 The tutorial step panel is wider (288px) and covers columns 0 to 3, so the tutorial board starts at column 4. `e2e/tutorial.e2e.ts` checks at every step that the panel clears the header, the palette, and every service. Step 6 (scoring) is the tallest; keep its copy short.
 
