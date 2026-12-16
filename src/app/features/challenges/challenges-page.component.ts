@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router';
 import { ArrowLeft, Lock, LucideAngularModule, Star } from 'lucide-angular';
 import { ChallengeService } from '../../core/challenges/challenge.service';
 import { CHAPTERS } from '../../core/challenges/challenge-definitions';
+import { dailyId, dailyLabel, todayLocal } from '../../core/challenges/daily';
 
 @Component({
     selector: 'app-challenges-page',
@@ -16,11 +17,45 @@ import { CHAPTERS } from '../../core/challenges/challenge-definitions';
         </a>
         <div>
           <h1 class="text-3xl font-bold text-slate-800">Challenges</h1>
-          <p class="text-slate-600">Ten architecture puzzles. Meet the SLO, then do it within budget.</p>
+          <p class="text-slate-600">Thirteen architecture puzzles and a new one every day. Meet the SLO, then do it within budget.</p>
         </div>
       </header>
 
       <div class="max-w-4xl mx-auto flex flex-col gap-8">
+        <section aria-labelledby="daily-heading">
+          <h2 id="daily-heading" class="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-600">Daily deploy</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            @if (daily().unlocked) {
+              <a [routerLink]="['/challenges', daily().id]" class="challenge-card unlocked">
+                <div class="flex items-center justify-between mb-3">
+                  <span class="text-sm font-medium text-slate-700">{{ daily().label }}</span>
+                  <div class="flex gap-0.5">
+                    @for (i of [0, 1, 2]; track i) {
+                      <lucide-icon
+                        [img]="StarIcon"
+                        [size]="14"
+                        [class]="i < daily().starsEarned ? 'star-filled text-amber-400' : 'text-slate-300'"
+                        aria-hidden="true"
+                      />
+                    }
+                    <span class="sr-only">{{ daily().starsEarned }} of 3 stars earned</span>
+                  </div>
+                </div>
+                <p class="text-sm text-slate-600">A new system to scale every day, the same for everyone. Share your board when you beat it.</p>
+              </a>
+            } @else {
+              <div class="challenge-card locked">
+                <div class="flex items-center justify-between mb-3">
+                  <span class="text-sm font-medium text-slate-700">{{ daily().label }}</span>
+                  <lucide-icon [img]="LockIcon" [size]="16" class="text-slate-500" aria-hidden="true" />
+                  <span class="sr-only">Locked: earn a star on Launch Day</span>
+                </div>
+                <p class="text-sm text-slate-600">A new generated level every day. Earn a star on Launch Day to unlock it.</p>
+              </div>
+            }
+          </div>
+        </section>
+
         @for (chapter of chapters(); track chapter.number) {
           <section [attr.aria-labelledby]="'chapter-' + chapter.number">
             <h2 [id]="'chapter-' + chapter.number" class="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-600">
@@ -105,6 +140,16 @@ export class ChallengesPageComponent {
     protected readonly StarIcon = Star;
 
     // ── Computed ────────────────────────────────────────────────────────
+    protected readonly daily = computed(() => {
+        const date = todayLocal();
+        const id = dailyId(date);
+        return {
+            id,
+            label: dailyLabel(date),
+            unlocked: this.challengeService.isUnlocked(id),
+            starsEarned: this.challengeService.progress()[id]?.starsEarned ?? 0,
+        };
+    });
     protected readonly chapters = computed(() => {
         const defs = this.challengeService.getDefinitions();
         const progress = this.challengeService.progress();

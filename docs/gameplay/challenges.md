@@ -84,6 +84,17 @@ After a deploy, the results dialog explains the run instead of only scoring it:
 
 Hints are written per cause and service type, and capacity hints use what the level offers: a full Database points at a Cache or a queue, at Read Replicas, or at a second Database with path rules; a full REST Service points at replicas, at autoscaling, or (when it already autoscales) at its warm-up. A new service type or failure cause needs its own wording. `run-diagnosis.spec.ts` deploys every level's reference boards and checks the findings: intended boards report no bottleneck, every overbuilt board explains its extra spend, and the starting boards point at the level's lesson.
 
+## Daily deploy
+
+After a star on Launch Day, the list offers one generated level per calendar date (`/challenges/daily-YYYY-MM-DD`, in the player's time zone). `daily.ts` builds it from the date alone, so every player gets the same level that day:
+
+- The date seeds the traffic: a peak of 34 to 58 req/s, the read share, how many popular products the reads spread over (about 40, 200, or 1000), how many writes are payments, whether scrapers show up, and whether a REST Service crashes during the peak. The briefing describes that traffic in words.
+- Every daily starts from the same board: Origin, one REST Service, one Database. The palette is Cache, REST Service, Load Balancer, Message Queue, and API Gateway, and no acknowledged write may be lost.
+- A reference board is built for the traffic from moves the levels teach (a Gateway against scrapers, a Cache sized to the products, a Queue for orders with payments kept synchronous, a second REST Service and a Load Balancer when needed). It is deployed, and the SLO is the smallest one its P95 stays under with 15% to spare. The budget is its cost plus 15%, rounded up to $5.
+- A date whose reference fails more than 0.5% of requests, or whose starting board earns more than one star, is rerolled from the same seed, so each daily has a known three-star answer and none is free.
+
+Generation runs a few deploys, takes under 100 ms, and is cached per date. Only dates from 2026-12-01 up to today are playable; a future date redirects to the list. Progress keeps the 30 most recent dailies, and personal bests and share links work as on any level. `daily.spec.ts` checks determinism, date validation, and fairness on a range of dates.
+
 ## Personal best and share links
 
 Each level keeps one personal-best run: the run with the most stars, then the lowest cost, then the lowest P95 (`isBetterRun`). Its P95, error rate, cost, and board are saved together, so they always describe the same run. The challenge header shows the best P95 and cost during the build phase, with **Load** (puts that board back, undoably) and **Share**.

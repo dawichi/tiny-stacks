@@ -9,8 +9,8 @@ tiny-stacks is a browser-only Angular game. Vercel serves the built frontend; th
 | `/` | Home | Links to the optional tutorial, Sandbox, and Challenges. |
 | `/tutorial` | Tutorial | Loads its guided board; completion is stored locally. |
 | `/sandbox` | Sandbox | Loads an editable example or the player's saved board and Origin rates. With `?board=`, shows a shared board without saving it until the player keeps it. |
-| `/challenges` | Challenge list | Shows thirteen levels in eight chapters, unlocked progressively, with the personal-best cost per level. |
-| `/challenges/:id` | Challenge | Loads a challenge-owned board; deploy locks editing and scores the scripted run. With `?board=`, starts from a shared board that fits the level. Locked levels redirect to the list. |
+| `/challenges` | Challenge list | Shows today's daily deploy (after Launch Day) and thirteen levels in eight chapters, unlocked progressively, with the personal-best cost per level. |
+| `/challenges/:id` | Challenge | Loads a challenge-owned board; deploy locks editing and scores the scripted run. With `?board=`, starts from a shared board that fits the level. Locked levels redirect to the list. `daily-YYYY-MM-DD` ids load the [daily deploy](../gameplay/challenges.md#daily-deploy) for that date. |
 
 Tutorial is recommended and optional. Sandbox and the first Challenge are available without completing it.
 
@@ -21,7 +21,7 @@ The home page ships in the initial bundle; every other route is lazy-loaded (`lo
 - `src/app/core/game/` owns board rules, the simulation model, tick engine, service configuration, routing, and metrics.
 - `src/app/core/storage/` owns typed local-storage access and validation of values read from storage.
 - `src/app/core/sharing/` owns packed boards (`board-link.ts`), used by share links and saved personal bests.
-- `src/app/core/challenges/` owns challenge definitions, board setup, requirement checks, deploy scoring, the post-deploy diagnosis, the balance harness, and progress.
+- `src/app/core/challenges/` owns challenge definitions, board setup, requirement checks, deploy scoring, the post-deploy diagnosis, the daily level generator, the balance harness, and progress.
 - `src/app/core/tutorial/` owns tutorial steps and completion state.
 - `src/app/features/` contains routed screens and UI components grouped by feature.
 - `src/app/app.routes.ts` defines the public routes.

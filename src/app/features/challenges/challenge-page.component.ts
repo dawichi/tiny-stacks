@@ -7,6 +7,7 @@ import type { RunMetric } from '../../core/challenges/challenge.model';
 import { ChallengeService } from '../../core/challenges/challenge.service';
 import { SLO_ERROR_RATE, starTiers, WORKS_ERROR_RATE } from '../../core/challenges/challenge-conditions';
 import { CHAPTERS, CONCEPT_LABELS } from '../../core/challenges/challenge-definitions';
+import { dailyDateOf, dailyLabel } from '../../core/challenges/daily';
 import { diagnoseRun } from '../../core/challenges/run-diagnosis';
 import { FIT_PROBLEM_MESSAGES } from '../../core/challenges/shared-board';
 import { GameStateService } from '../../core/game/game-state.service';
@@ -125,7 +126,8 @@ export class ChallengePageComponent implements OnInit {
     protected readonly hasNextLevel = computed(() => {
         const current = this.challenge();
         const definitions = this.challengeService.getDefinitions();
-        return current !== null && definitions.findIndex((d) => d.id === current.id) < definitions.length - 1;
+        const index = current ? definitions.findIndex((d) => d.id === current.id) : -1;
+        return index >= 0 && index < definitions.length - 1;
     });
     protected readonly nextLevelUnlocked = computed(() => {
         const current = this.challenge();
@@ -135,9 +137,15 @@ export class ChallengePageComponent implements OnInit {
         this.challengeService.progress();
         return next !== undefined && this.challengeService.isUnlocked(next.id);
     });
-    protected readonly chapterName = computed(
-        () => CHAPTERS.find((c) => c.number === this.challenge()?.chapter)?.name ?? '',
-    );
+    /** "Chapter 3 · Writes", or the date of a daily deploy */
+    protected readonly chapterLine = computed(() => {
+        const challenge = this.challenge();
+        if (!challenge) return '';
+        const date = dailyDateOf(challenge.id);
+        if (date) return `Daily deploy · ${dailyLabel(date)}`;
+        const name = CHAPTERS.find((c) => c.number === challenge.chapter)?.name ?? '';
+        return `Chapter ${challenge.chapter} · ${name}`;
+    });
     protected readonly newConcept = computed(() => {
         const concept = this.challenge()?.teaches[0];
         return concept ? CONCEPT_LABELS[concept] : null;

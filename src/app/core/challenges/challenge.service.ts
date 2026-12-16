@@ -22,6 +22,7 @@ import {
     scoreDeploy,
     topologyRequirements,
 } from './challenge-evaluation';
+import { DAILY_HISTORY, DAILY_UNLOCK_LEVEL, dailyDateOf, generateDaily, isDailyId } from './daily';
 import { type FitProblem, fitBoardToLevel } from './shared-board';
 
 /** Build: the player edits the board under baseline traffic. Deploying: scripted run, board locked. */
@@ -72,12 +73,19 @@ export class ChallengeService {
         return CHALLENGE_DEFINITIONS;
     }
 
+    /** A campaign level, or the daily deploy of a date that has come (`daily-YYYY-MM-DD`) */
     getDefinition(id: string): ChallengeDefinition | undefined {
+        const date = dailyDateOf(id);
+        if (date) return generateDaily(date);
         return CHALLENGE_DEFINITIONS.find((c) => c.id === id);
     }
 
-    /** First level always unlocked, the rest need at least one star on the previous level */
+    /**
+     * First level always unlocked, the rest need at least one star on the previous level.
+     * The daily deploy opens with a star on the last core level.
+     */
     isUnlocked(id: string): boolean {
+        if (isDailyId(id)) return (this.progress()[DAILY_UNLOCK_LEVEL]?.starsEarned ?? 0) >= 1;
         const index = CHALLENGE_DEFINITIONS.findIndex((c) => c.id === id);
         if (index <= 0) return true;
         const previous = CHALLENGE_DEFINITIONS[index - 1];
@@ -203,7 +211,7 @@ export class ChallengeService {
                   bestBoard: encodeBoard(board),
               }
             : { ...prev, starsEarned: Math.max(stars, prev?.starsEarned ?? 0) };
-        const updated: ChallengeProgress = { ...current, [id]: entry };
+        const updated = pruneDailies({ ...current, [id]: entry });
         this.progress.set(updated);
         this.storage.setItem(StorageKeys.CHALLENGE_PROGRESS, { version: CHALLENGE_PROGRESS_VERSION, levels: updated });
     }
@@ -216,4 +224,13 @@ export class ChallengeService {
     private loadProgress(): ChallengeProgress {
         return sanitizeProgress(this.storage.getItem(StorageKeys.CHALLENGE_PROGRESS));
     }
+}
+
+/** Keep the newest daily results only, so progress does not grow forever */
+function pruneDailies(progress: ChallengeProgress): ChallengeProgress {
+    const dailies = Object.keys(progress).filter(isDailyId).sort().reverse();
+    if (dailies.length <= DAILY_HISTORY) return progress;
+    const kept = { ...progress };
+    for (const id of dailies.slice(DAILY_HISTORY)) delete kept[id];
+    return kept;
 }

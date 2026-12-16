@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { CHALLENGE_DEFINITIONS, CHAPTERS } from '../../core/challenges/challenge-definitions';
+import { dailyId, dailyLabel, todayLocal } from '../../core/challenges/daily';
 import { CHALLENGE_PROGRESS_VERSION, StorageKeys } from '../../core/storage/storage.service';
 import { ChallengesPageComponent } from './challenges-page.component';
 
@@ -22,13 +23,13 @@ describe('Challenge list', () => {
         localStorage.clear();
     });
 
-    it('groups every level into its chapter, in order', () => {
+    it('groups every level into its chapter, in order, after the daily deploy', () => {
         const root = render();
         const headings = [...root.querySelectorAll('h2')].map(text);
-        expect(headings).toEqual(CHAPTERS.map((c) => `Chapter ${c.number} · ${c.name}`));
+        expect(headings).toEqual(['Daily deploy', ...CHAPTERS.map((c) => `Chapter ${c.number} · ${c.name}`)]);
 
         const names = [...root.querySelectorAll('.challenge-card .font-medium')].map(text);
-        expect(names).toEqual(CHALLENGE_DEFINITIONS.map((d) => d.name));
+        expect(names).toEqual([dailyLabel(todayLocal()), ...CHALLENGE_DEFINITIONS.map((d) => d.name)]);
     });
 
     it('opens only the first level on a fresh start', () => {
@@ -36,7 +37,8 @@ describe('Challenge list', () => {
         const links = root.querySelectorAll('a.challenge-card');
         expect(links).toHaveLength(1);
         expect(links[0]?.getAttribute('href')).toBe('/challenges/hot-reads');
-        expect(root.querySelectorAll('.challenge-card.locked')).toHaveLength(CHALLENGE_DEFINITIONS.length - 1);
+        // Every level but the first, and the daily deploy
+        expect(root.querySelectorAll('.challenge-card.locked')).toHaveLength(CHALLENGE_DEFINITIONS.length);
         expect(text(links[0])).toContain('SLO 800 ms · Budget $215');
     });
 
@@ -54,6 +56,21 @@ describe('Challenge list', () => {
         expect(text(links[0])).toContain('2 of 3 stars earned');
         expect(text(links[0])).toContain('Best $198');
         expect(text(links[1])).not.toContain('Best');
+    });
+
+    it('opens the daily deploy with a star on Launch Day', () => {
+        const today = dailyId(todayLocal());
+        localStorage.setItem(
+            StorageKeys.CHALLENGE_PROGRESS,
+            JSON.stringify({
+                version: CHALLENGE_PROGRESS_VERSION,
+                levels: { 'launch-day': { starsEarned: 1 }, [today]: { starsEarned: 2 } },
+            }),
+        );
+        const root = render();
+        const daily = root.querySelector(`a.challenge-card[href="/challenges/${today}"]`);
+        expect(daily).not.toBeNull();
+        expect(text(daily)).toContain('2 of 3 stars earned');
     });
 
     it('ignores progress saved by the old eight-level version', () => {

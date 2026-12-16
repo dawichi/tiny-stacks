@@ -25,11 +25,12 @@ test.describe('fixed panels leave the board readable', () => {
 
     test('sandbox opened from a share link: the shared-board panel covers nothing', async ({ page }) => {
         await page.goto('/sandbox');
-        const code = await page.evaluate(() => {
-            const state = JSON.parse(localStorage.getItem('tiny-stacks-state') ?? '{}');
-            return state.services?.length;
-        });
-        expect(code).toBe(5);
+        // The example board is saved shortly after load; wait for it rather than racing the save
+        await expect
+            .poll(() =>
+                page.evaluate(() => JSON.parse(localStorage.getItem('tiny-stacks-state') ?? '{}').services?.length),
+            )
+            .toBe(5);
         await page.getByRole('button', { name: 'Copy share link' }).click();
         const link = await page.evaluate(() => navigator.clipboard.readText());
         await page.goto(link);
