@@ -4,7 +4,7 @@ import { Check, Link, LucideAngularModule } from 'lucide-angular';
 import { BOARD_QUERY_PARAM } from '../../core/sharing/board-link';
 
 /**
- * Copies a link that opens `path` with a packed board. When the clipboard is not available,
+ * Copies a link that opens `path` with a packed board (or another packed code, see `param`). When the clipboard is not available,
  * it shows the link in a selected text field so the player can copy it by hand.
  */
 @Component({
@@ -37,8 +37,12 @@ export class ShareLinkButtonComponent {
 
     /** Route the link opens, e.g. ['/sandbox'] */
     readonly path = input.required<string[]>();
-    /** Packed board (see `encodeBoard`) */
+    /** Packed board (see `encodeBoard`), or the code `param` names */
     readonly code = input.required<string>();
+    /** Query parameter that carries the code */
+    readonly param = input(BOARD_QUERY_PARAM);
+    /** Other query parameters the link needs, e.g. the custom level a board belongs to */
+    readonly extraParams = input<Record<string, string>>({});
     readonly label = input('Copy share link');
     /** Accessible name when the visible label is short; it must contain the label */
     readonly ariaLabel = input<string | null>(null);
@@ -58,7 +62,9 @@ export class ShareLinkButtonComponent {
     }
 
     protected async copy(): Promise<void> {
-        const tree = this.router.createUrlTree(this.path(), { queryParams: { [BOARD_QUERY_PARAM]: this.code() } });
+        const tree = this.router.createUrlTree(this.path(), {
+            queryParams: { ...this.extraParams(), [this.param()]: this.code() },
+        });
         const url = `${location.origin}${this.router.serializeUrl(tree)}`;
         this.url.set(url);
         clearTimeout(this.resetTimer);

@@ -2,7 +2,7 @@
   <header class="max-w-5xl mx-auto mb-6 flex items-center gap-4 pl-44">
     <button
       class="text-slate-600 hover:text-slate-700 transition-colors"
-      aria-label="Back to challenges"
+      [attr.aria-label]="backLabel()"
       (click)="onBack()"
     >
       <lucide-icon [img]="ArrowLeftIcon" [size]="20" />
@@ -12,16 +12,18 @@
       <p class="text-xs text-slate-600 truncate">{{ challenge()?.description }}</p>
     </div>
 
-    <div class="flex gap-1.5" role="img" [attr.aria-label]="bestStarsLabel()">
-      @for (earned of starStatus(); track $index) {
-        <lucide-icon
-          [img]="StarIcon"
-          [size]="21"
-          [class]="earned ? 'star-filled text-amber-400' : 'text-slate-300'"
-          aria-hidden="true"
-        />
-      }
-    </div>
+    @if (!isCustom()) {
+      <div class="flex gap-1.5" role="img" [attr.aria-label]="bestStarsLabel()">
+        @for (earned of starStatus(); track $index) {
+          <lucide-icon
+            [img]="StarIcon"
+            [size]="21"
+            [class]="earned ? 'star-filled text-amber-400' : 'text-slate-300'"
+            aria-hidden="true"
+          />
+        }
+      </div>
+    }
 
     @if (!showBriefing() && phase() === 'build' && personalBest(); as best) {
       <section class="flex shrink-0 items-center gap-1 rounded-lg bg-white/70 py-1 pl-2.5 pr-1 shadow-sm" aria-labelledby="personal-best-title">
@@ -73,11 +75,11 @@
       <div class="mb-3 grid grid-cols-2 gap-2">
         <div class="rounded-lg bg-white/70 p-2">
           <div class="text-[10px] uppercase tracking-wider text-slate-600">SLO</div>
-          <div class="text-xs font-semibold text-slate-800">P95 &lt; {{ level.sloP95Ms }} ms</div>
+          <div class="text-xs font-semibold text-slate-800">{{ isTestRun() ? 'Set by your run' : 'P95 < ' + level.sloP95Ms + ' ms' }}</div>
         </div>
         <div class="rounded-lg bg-white/70 p-2">
           <div class="text-[10px] uppercase tracking-wider text-slate-600">Budget</div>
-          <div class="text-xs font-semibold text-slate-800">${{ level.budget }}</div>
+          <div class="text-xs font-semibold text-slate-800">{{ isTestRun() ? 'Set by your run' : '$' + level.budget }}</div>
         </div>
       </div>
 
@@ -131,6 +133,11 @@
         </p>
       }
 
+      @if (isTestRun()) {
+        <p class="mt-3 border-t border-slate-200/70 pt-2.5 text-[11px] leading-snug text-slate-600">
+          Deploy a solution: its P95 and cost set the level's SLO and budget.
+        </p>
+      } @else {
       <ul class="mt-3 flex flex-col gap-1 border-t border-slate-200/70 pt-2.5" aria-label="Star rules">
         @for (star of starDetails(); track $index) {
           <li class="flex items-center gap-1.5 text-[11px] leading-snug text-slate-600" [attr.title]="star.description">
@@ -147,6 +154,7 @@
           </li>
         }
       </ul>
+      }
 
       <span class="sr-only" role="status">{{ phase() === 'build' ? (boardNotice()?.text ?? '') : '' }}</span>
     </aside>
@@ -182,6 +190,13 @@
           </p>
         }
 
+        @if (isTestRun()) {
+          <div class="mb-5 rounded-lg bg-slate-50 p-3 text-sm leading-relaxed text-slate-600">
+            <h3 class="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-600">How a test run works</h3>
+            Deploy a solution that meets the requirements and fails fewer than 1% of requests. Its P95 and cost,
+            with 15% slack, become the level's SLO and budget, and the results give you the link to share.
+          </div>
+        } @else {
         <div class="mb-5 grid grid-cols-2 gap-2">
           <div class="rounded-lg bg-slate-50 p-2.5">
             <div class="text-[10px] uppercase tracking-wider text-slate-600">SLO</div>
@@ -193,6 +208,8 @@
           </div>
         </div>
 
+        }
+
         @if ((challenge()?.requirements ?? []).length > 0) {
           <h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-600">Requirements</h3>
           <ul class="mb-5 flex list-disc flex-col gap-1 pl-5 text-sm text-slate-600">
@@ -202,15 +219,17 @@
           </ul>
         }
 
-        <h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-600">Stars</h3>
-        <div class="mb-6 flex flex-col gap-2">
-          @for (star of starDetails(); track $index) {
-            <div class="flex items-start gap-2 text-sm text-slate-600">
-              <lucide-icon [img]="StarIcon" [size]="14" class="mt-0.5 shrink-0 text-slate-300" />
-              <span><strong class="text-slate-700">{{ star.label }}:</strong> {{ star.description }}</span>
-            </div>
-          }
-        </div>
+        @if (!isTestRun()) {
+          <h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-600">Stars</h3>
+          <div class="mb-6 flex flex-col gap-2">
+            @for (star of starDetails(); track $index) {
+              <div class="flex items-start gap-2 text-sm text-slate-600">
+                <lucide-icon [img]="StarIcon" [size]="14" class="mt-0.5 shrink-0 text-slate-300" />
+                <span><strong class="text-slate-700">{{ star.label }}:</strong> {{ star.description }}</span>
+              </div>
+            }
+          </div>
+        }
 
         <button
           #briefingPrimaryAction
@@ -235,9 +254,34 @@
         (keydown)="onDialogKeydown($event)"
       >
         <h2 id="challenge-results-title" class="mb-1 text-center text-2xl font-bold text-slate-800">
-          {{ result.stars === 3 ? 'Challenge complete!' : 'Deploy results' }}
+          {{ isTestRun() ? 'Test run results' : result.stars === 3 ? 'Challenge complete!' : 'Deploy results' }}
         </h2>
-        <p class="mb-5 text-center text-sm text-slate-600">{{ result.stars }} of 3 stars earned</p>
+        @if (calibration(); as cal) {
+          @if (cal.ok) {
+            <section class="mb-5 mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900" aria-labelledby="level-ready-title">
+              <h3 id="level-ready-title" class="mb-1 text-sm font-semibold">Your level is ready to share</h3>
+              <p>SLO: P95 under {{ cal.slo }} ms. Budget: ${{ cal.budget }}. Your solution earns three stars on it.</p>
+              @if (cal.startingStars >= 2) {
+                <p class="mt-1.5 text-amber-800">
+                  The starting board already earns {{ cal.startingStars }} stars, so players have little to solve. Make the start weaker or the traffic harder.
+                </p>
+              }
+              <div class="mt-2">
+                <app-share-link-button
+                  [path]="['/challenges', 'custom']"
+                  [param]="levelParam"
+                  [code]="cal.code"
+                  label="Copy level link"
+                  buttonClass="flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                />
+              </div>
+            </section>
+          } @else {
+            <p class="mb-5 mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">{{ cal.text }}</p>
+          }
+        } @else {
+          <p class="mb-5 text-center text-sm text-slate-600">{{ result.stars }} of 3 stars earned</p>
+        }
 
         @if (!result.requirementsPassed) {
           <p class="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
@@ -255,7 +299,7 @@
         </div>
 
         @if (lastReport(); as report) {
-          <app-run-report [timeline]="report.timeline" [findings]="diagnosis()" [slo]="challenge()?.sloP95Ms ?? 0" />
+          <app-run-report [timeline]="report.timeline" [findings]="diagnosis()" [slo]="scoringLevel()?.sloP95Ms ?? 0" />
         }
 
         @if (result.requirements.length > 0) {
@@ -276,6 +320,7 @@
           </ul>
         }
 
+        @if (!isTestRun()) {
         <div class="mb-6 flex flex-col gap-3">
           @for (tier of result.tiers; track $index) {
             <article class="rounded-lg border p-3" [class]="tier.earned ? 'border-amber-200 bg-amber-50/70' : 'border-slate-200 bg-slate-50/70'">
@@ -302,10 +347,12 @@
           <app-share-link-button
             [path]="sharePath()"
             [code]="shareCode()"
+            [extraParams]="boardShareParams()"
             label="Share this board"
             buttonClass="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50"
           />
         </div>
+        }
 
         <div class="flex flex-wrap gap-2">
           <button
@@ -338,7 +385,7 @@
               class="flex-1 rounded-xl bg-slate-100 px-3 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-200"
               (click)="onBack()"
             >
-              Back to levels
+              {{ isTestRun() ? 'Back to the editor' : 'Back to levels' }}
             </button>
           }
         </div>

@@ -9,6 +9,9 @@ function text(element: Element | null | undefined): string {
     return element?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 }
 
+/** Links to playable levels (the editor card is not a level) */
+const LEVEL_LINKS = 'a.challenge-card[href^="/challenges/"]';
+
 function render(): HTMLElement {
     TestBed.configureTestingModule({ imports: [ChallengesPageComponent], providers: [provideRouter([])] });
     const fixture = TestBed.createComponent(ChallengesPageComponent);
@@ -23,18 +26,27 @@ describe('Challenge list', () => {
         localStorage.clear();
     });
 
-    it('groups every level into its chapter, in order, after the daily deploy', () => {
+    it('groups every level into its chapter, in order, after the daily deploy and the editor', () => {
         const root = render();
         const headings = [...root.querySelectorAll('h2')].map(text);
-        expect(headings).toEqual(['Daily deploy', ...CHAPTERS.map((c) => `Chapter ${c.number} · ${c.name}`)]);
+        expect(headings).toEqual([
+            'Daily deploy',
+            'Your own level',
+            ...CHAPTERS.map((c) => `Chapter ${c.number} · ${c.name}`),
+        ]);
 
         const names = [...root.querySelectorAll('.challenge-card .font-medium')].map(text);
-        expect(names).toEqual([dailyLabel(todayLocal()), ...CHALLENGE_DEFINITIONS.map((d) => d.name)]);
+        expect(names).toEqual([dailyLabel(todayLocal()), 'Level editor', ...CHALLENGE_DEFINITIONS.map((d) => d.name)]);
+    });
+
+    it('always offers the level editor', () => {
+        const root = render();
+        expect(root.querySelector('a.challenge-card[href="/editor"]')).not.toBeNull();
     });
 
     it('opens only the first level on a fresh start', () => {
         const root = render();
-        const links = root.querySelectorAll('a.challenge-card');
+        const links = root.querySelectorAll(LEVEL_LINKS);
         expect(links).toHaveLength(1);
         expect(links[0]?.getAttribute('href')).toBe('/challenges/hot-reads');
         // Every level but the first, and the daily deploy
@@ -51,7 +63,7 @@ describe('Challenge list', () => {
             }),
         );
         const root = render();
-        const links = [...root.querySelectorAll('a.challenge-card')];
+        const links = [...root.querySelectorAll(LEVEL_LINKS)];
         expect(links.map((a) => a.getAttribute('href'))).toEqual(['/challenges/hot-reads', '/challenges/long-tail']);
         expect(text(links[0])).toContain('2 of 3 stars earned');
         expect(text(links[0])).toContain('Best $198');
@@ -79,6 +91,6 @@ describe('Challenge list', () => {
             JSON.stringify({ 'cache-layer': { starsEarned: 3 }, 'two-backends': { starsEarned: 3 } }),
         );
         const root = render();
-        expect(root.querySelectorAll('a.challenge-card')).toHaveLength(1);
+        expect(root.querySelectorAll(LEVEL_LINKS)).toHaveLength(1);
     });
 });

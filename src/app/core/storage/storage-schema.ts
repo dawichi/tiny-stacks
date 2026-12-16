@@ -41,6 +41,26 @@ export function isBoardCode(value: unknown): value is string {
     );
 }
 
+/** Longest packed custom level accepted: a packed board plus its name, description, traffic, and rules */
+export const MAX_LEVEL_CODE_LENGTH = 9000;
+
+/** Shape check for a packed custom level (see `custom-level.ts`); decoding validates the content */
+export function isLevelCode(value: unknown): value is string {
+    return (
+        typeof value === 'string' &&
+        value.length > 0 &&
+        value.length <= MAX_LEVEL_CODE_LENGTH &&
+        /^[A-Za-z0-9_-]+$/.test(value)
+    );
+}
+
+/** Untrusted text for display: control characters become spaces, runs of spaces collapse, length is capped */
+export function sanitizeText(value: unknown, maxLength: number): string {
+    if (typeof value !== 'string') return '';
+    const printable = [...value].map((char) => ((char.codePointAt(0) ?? 0) < 32 || char === '\u007f' ? ' ' : char));
+    return printable.join('').replace(/\s+/g, ' ').trim().slice(0, maxLength).trim();
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

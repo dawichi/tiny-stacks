@@ -22,9 +22,10 @@ import { dailyId, dailyLabel, todayLocal } from '../../core/challenges/daily';
       </header>
 
       <div class="max-w-4xl mx-auto flex flex-col gap-8">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
         <section aria-labelledby="daily-heading">
           <h2 id="daily-heading" class="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-600">Daily deploy</h2>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+          <div class="grid grid-cols-1">
             @if (daily().unlocked) {
               <a [routerLink]="['/challenges', daily().id]" class="challenge-card unlocked">
                 <div class="flex items-center justify-between mb-3">
@@ -55,6 +56,17 @@ import { dailyId, dailyLabel, todayLocal } from '../../core/challenges/daily';
             }
           </div>
         </section>
+
+        <section aria-labelledby="editor-heading">
+          <h2 id="editor-heading" class="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-600">Your own level</h2>
+          <a routerLink="/editor" class="challenge-card unlocked">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-sm font-medium text-slate-700">Level editor</span>
+            </div>
+            <p class="text-sm text-slate-600">Draw a system, set its traffic, solve it, and share the link with a friend.</p>
+          </a>
+        </section>
+        </div>
 
         @for (chapter of chapters(); track chapter.number) {
           <section [attr.aria-labelledby]="'chapter-' + chapter.number">

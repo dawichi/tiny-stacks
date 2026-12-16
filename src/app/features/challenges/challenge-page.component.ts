@@ -7,6 +7,15 @@ import type { RunMetric } from '../../core/challenges/challenge.model';
 import { ChallengeService } from '../../core/challenges/challenge.service';
 import { SLO_ERROR_RATE, starTiers, WORKS_ERROR_RATE } from '../../core/challenges/challenge-conditions';
 import { CHAPTERS, CONCEPT_LABELS } from '../../core/challenges/challenge-definitions';
+import {
+    CALIBRATION_PROBLEM_MESSAGES,
+    CUSTOM_LEVEL_ID,
+    calibrateLevel,
+    customDefinition,
+    decodeLevel,
+    encodeLevel,
+    LEVEL_QUERY_PARAM,
+} from '../../core/challenges/custom-level';
 import { dailyDateOf, dailyLabel } from '../../core/challenges/daily';
 import { diagnoseRun } from '../../core/challenges/run-diagnosis';
 import { FIT_PROBLEM_MESSAGES } from '../../core/challenges/shared-board';
@@ -72,7 +81,7 @@ export class ChallengePageComponent implements OnInit {
     protected readonly results = computed(() => (this.phase() === 'results' ? this.lastResult() : null));
     protected readonly lastReport = this.challengeService.lastReport;
     protected readonly diagnosis = computed(() => {
-        const challenge = this.challenge();
+        const challenge = this.scoringLevel();
         const result = this.lastResult();
         const report = this.lastReport();
         if (!challenge || !result || !report) return [];
@@ -89,6 +98,40 @@ export class ChallengePageComponent implements OnInit {
         encodeBoard({ services: this.gameState.services(), connections: this.gameState.connections() }),
     );
     protected readonly sharePath = computed(() => ['/challenges', this.challenge()?.id ?? '']);
+    protected readonly levelParam = LEVEL_QUERY_PARAM;
+    /** A level from the editor: no progress, no personal best, no chapter */
+    protected readonly isCustom = computed(() => this.challenge()?.id === CUSTOM_LEVEL_ID);
+    /** The creator solving their own draft: the run sets the SLO and budget instead of earning stars */
+    protected readonly isTestRun = computed(() => this.isCustom() && !this.challengeService.customLevel()?.calibration);
+    /** A shared board of a custom level must also carry the level */
+    protected readonly boardShareParams = computed((): Record<string, string> => {
+        const custom = this.isCustom() ? this.challengeService.customLevel() : null;
+        return custom ? { [LEVEL_QUERY_PARAM]: encodeLevel(custom) } : {};
+    });
+    /** After a test run: the level's SLO, budget, and link, or why the run cannot set them */
+    protected readonly calibration = computed(() => {
+        const level = this.challengeService.customLevel();
+        const result = this.results();
+        if (!this.isTestRun() || !level || !result) return null;
+        const calibration = calibrateLevel(level, result);
+        if (!calibration.ok) return { ok: false as const, text: CALIBRATION_PROBLEM_MESSAGES[calibration.problem] };
+        return {
+            ok: true as const,
+            def: customDefinition(calibration.level),
+            slo: calibration.slo,
+            budget: calibration.budget,
+            startingStars: calibration.startingStars,
+            code: encodeLevel(calibration.level),
+        };
+    });
+    /** The level a run is judged against: after a test run that calibrates, the level as it will be shared */
+    protected readonly scoringLevel = computed(() => {
+        const calibration = this.calibration();
+        return calibration?.ok ? calibration.def : this.challenge();
+    });
+    /** A test run that could not set an SLO and budget has none to compare against */
+    protected readonly hasTargets = computed(() => !this.isTestRun() || this.calibration()?.ok === true);
+    protected readonly backLabel = computed(() => (this.isTestRun() ? 'Back to the editor' : 'Back to challenges'));
     protected readonly personalBest = computed(() => {
         const challenge = this.challenge();
         const entry = challenge ? this.challengeService.progress()[challenge.id] : undefined;
@@ -141,6 +184,7 @@ export class ChallengePageComponent implements OnInit {
     protected readonly chapterLine = computed(() => {
         const challenge = this.challenge();
         if (!challenge) return '';
+        if (this.isCustom()) return this.isTestRun() ? 'Custom level · Test run' : 'Custom level';
         const date = dailyDateOf(challenge.id);
         if (date) return `Daily deploy · ${dailyLabel(date)}`;
         const name = CHAPTERS.find((c) => c.number === challenge.chapter)?.name ?? '';
@@ -179,23 +223,25 @@ export class ChallengePageComponent implements OnInit {
     });
     protected readonly resultStats = computed(() => {
         const result = this.lastResult();
-        const challenge = this.challenge();
+        const challenge = this.scoringLevel();
+        const targets = this.hasTargets();
         if (!result || !challenge) return [];
         const s = result.summary;
         const neutral = 'text-slate-700';
         const tone = (ok: boolean) => (ok ? 'text-emerald-700' : 'text-rose-700');
+        const cost = this.formatMetric('cost', s.cost);
         const stats = [
             { label: 'Completed', value: `${s.completed}`, tone: neutral },
             { label: 'Error rate', value: this.formatMetric('errorRate', s.errorRate), tone: tone(s.errorRate < 1) },
             {
                 label: 'P95 latency',
                 value: this.formatMetric('p95Latency', s.p95Latency),
-                tone: tone(s.p95Latency < challenge.sloP95Ms),
+                tone: targets ? tone(s.p95Latency < challenge.sloP95Ms) : neutral,
             },
             {
                 label: 'Deploy cost',
-                value: `${this.formatMetric('cost', s.cost)} / $${challenge.budget}`,
-                tone: tone(s.cost <= challenge.budget),
+                value: targets ? `${cost} / $${challenge.budget}` : cost,
+                tone: targets ? tone(s.cost <= challenge.budget) : neutral,
             },
             { label: 'Throughput', value: this.formatMetric('throughput', s.throughput), tone: neutral },
             { label: 'DB operations', value: `${s.dbOperations}`, tone: neutral },
@@ -230,6 +276,11 @@ export class ChallengePageComponent implements OnInit {
     ngOnInit(): void {
         this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
             const id = params.get('id');
+            if (id === CUSTOM_LEVEL_ID) {
+                this.challengeService.customLevel.set(
+                    decodeLevel(this.route.snapshot.queryParamMap.get(LEVEL_QUERY_PARAM)),
+                );
+            }
             if (!id || !this.challengeService.isUnlocked(id) || !this.challengeService.loadChallenge(id)) {
                 this.router.navigate(['/challenges']);
                 return;
@@ -307,7 +358,7 @@ export class ChallengePageComponent implements OnInit {
     }
 
     protected onBack(): void {
-        this.router.navigate(['/challenges']);
+        this.router.navigate([this.isTestRun() ? '/editor' : '/challenges']);
     }
 
     protected onDialogKeydown(event: KeyboardEvent): void {

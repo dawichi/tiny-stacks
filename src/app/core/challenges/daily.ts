@@ -1,9 +1,17 @@
 import { ServiceType } from '../game/service-types.config';
 import { createRandom, seedFromString } from '../game/sim-random';
-import { RequestMethod, type TrafficEntry } from '../game/sim-types';
-import { type ChallengeDefinition, type Concept, SLO_VALUES, type SloMs } from './challenge.model';
-import { metric, phase, requireMetric } from './challenge-conditions';
+import type { ChallengeDefinition, Concept, SloMs } from './challenge.model';
+import { metric, requireMetric } from './challenge-conditions';
 import { deployLevel, type FixtureOp } from './challenge-fixtures';
+import {
+    calibratedBudget,
+    calibratedSlo,
+    describeTraffic,
+    PEAK_OUTAGE,
+    PRODUCT_KEYS,
+    profileTraffic,
+    type TrafficProfile,
+} from './traffic-profile';
 
 /**
  * The daily deploy: one generated level per calendar date, the same for every player.
@@ -23,13 +31,10 @@ export const DAILY_UNLOCK_LEVEL = 'launch-day';
 export const DAILY_HISTORY = 30;
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const BUDGET_SLACK = 1.15;
-const SLO_SLACK = 0.85;
 const MAX_ATTEMPTS = 12;
 
 const { ORIGIN, REST_SERVICE: REST, DATABASE: DB, CACHE, MESSAGE_QUEUE: MQ, API_GATEWAY: GW } = ServiceType;
 const LB = ServiceType.LOAD_BALANCER;
-const { GET, POST } = RequestMethod;
 
 /** Today's date in the player's time zone, as YYYY-MM-DD */
 export function todayLocal(now: Date = new Date()): string {
@@ -67,72 +72,25 @@ export function dailyLabel(date: string): string {
 
 // ── Traffic ──────────────────────────────────────────────────────────
 
-interface DailyTraffic {
-    peak: number;
-    /** Share of real (non-bot) requests that are reads */
-    readShare: number;
-    /** Distinct popular products: 40 (a small Cache holds them), 200 (medium) or 1000 (large) */
-    productKeys: 40 | 200 | 1000;
-    /** Share of writes that are payments, which need a confirmed answer */
-    paymentShare: number;
-    /** Share of all traffic that is scrapers (0: none) */
-    botShare: number;
+interface DailyTraffic extends TrafficProfile {
     /** A REST Service crashes during the peak */
     outage: boolean;
 }
 
 function rollTraffic(random: () => number): DailyTraffic {
     const between = (min: number, max: number) => min + random() * (max - min);
-    const keys = [40, 200, 1000] as const;
     return {
         peak: Math.round(between(34, 58)),
         readShare: between(0.55, 0.85),
-        productKeys: keys[Math.floor(random() * keys.length)] ?? 200,
+        productKeys: PRODUCT_KEYS[Math.floor(random() * PRODUCT_KEYS.length)] ?? 200,
         paymentShare: random() < 0.5 ? between(0.15, 0.35) : 0,
         botShare: random() < 0.35 ? between(0.2, 0.35) : 0,
         outage: random() < 0.35,
     };
 }
 
-function distribution(t: DailyTraffic): TrafficEntry[] {
-    const real = 100 * (1 - t.botShare);
-    const reads = real * t.readShare;
-    const writes = real - reads;
-    const entries: TrafficEntry[] = [
-        { method: GET, resource: 'products', weight: reads * 0.7, keys: t.productKeys, skew: 1 },
-        { method: GET, resource: 'users', weight: reads * 0.3, keys: 30 },
-        { method: POST, resource: 'orders', weight: writes * (1 - t.paymentShare), keys: 1000, skew: 0 },
-    ];
-    if (t.paymentShare > 0) {
-        entries.push({
-            method: POST,
-            resource: 'payments',
-            weight: writes * t.paymentShare,
-            keys: 1000,
-            skew: 0,
-            sync: true,
-        });
-    }
-    if (t.botShare > 0) {
-        entries.push({ method: GET, resource: 'products', weight: 100 * t.botShare, keys: 3000, skew: 0, bot: true });
-    }
-    return entries.map((e) => ({ ...e, weight: Math.round(e.weight * 10) / 10 }));
-}
-
 function briefing(t: DailyTraffic): string {
-    const spread =
-        t.productKeys === 40
-            ? 'a handful of popular products'
-            : t.productKeys === 200
-              ? 'a couple of hundred popular products'
-              : 'about a thousand products';
-    const parts = [
-        `Today's traffic peaks at ${t.peak} requests per second, and ${Math.round(t.readShare * 100)}% of real requests are reads across ${spread}.`,
-        t.paymentShare > 0
-            ? 'Orders can wait in a queue, but payments need a confirmed answer.'
-            : 'Orders can wait in a queue.',
-    ];
-    if (t.botShare > 0) parts.push(`Scrapers make up ${Math.round(t.botShare * 100)}% of the traffic.`);
+    const parts = describeTraffic(t, "Today's traffic");
     if (t.outage) parts.push('One REST Service crashes for a few seconds during the peak.');
     parts.push('The SLO and budget come from a reference design, with some slack. Beat it.');
     return parts.join(' ');
@@ -197,7 +155,6 @@ function definitionFor(
     budget: number,
     uses: Concept[],
 ): ChallengeDefinition {
-    const offPeak = Math.round(t.peak * 0.35);
     return {
         id: dailyId(date),
         name: 'Daily deploy',
@@ -215,17 +172,8 @@ function definitionFor(
             { sourceIndex: 0, sourcePortIndex: 0, targetIndex: 1, targetPortIndex: 0 },
             { sourceIndex: 1, sourcePortIndex: 1, targetIndex: 2, targetPortIndex: 0 },
         ],
-        traffic: [
-            {
-                originIndex: 0,
-                pattern: {
-                    requestsPerSecond: offPeak,
-                    distribution: distribution(t),
-                    phases: [phase('Warm-up', 6, offPeak), phase('Peak', 14, t.peak), phase('Cool-down', 8, offPeak)],
-                },
-            },
-        ],
-        ...(t.outage ? { outages: [{ serviceIndex: 1, atMs: 12000, durationMs: 4000 }] } : {}),
+        traffic: [profileTraffic(t, 0)],
+        ...(t.outage ? { outages: [{ serviceIndex: 1, ...PEAK_OUTAGE }] } : {}),
         palette: [CACHE, REST, LB, MQ, GW],
         requirements: [requireMetric('No acknowledged write is lost', metric('lostWrites', '==', 0))],
         sloP95Ms: slo,
@@ -267,9 +215,9 @@ function dailyFor(date: string): GeneratedDaily {
             const { ops, uses } = referenceBoard(traffic, restCount);
             const reference = deployLevel(draft, ops).summary;
             if (reference.errorRate > 0.5) continue;
-            const slo = SLO_VALUES.find((value) => reference.p95Latency <= value * SLO_SLACK);
+            const slo = calibratedSlo(reference.p95Latency);
             if (slo === undefined) continue;
-            const budget = Math.ceil((reference.cost * BUDGET_SLACK) / 5) * 5;
+            const budget = calibratedBudget(reference.cost);
             const daily = { def: definitionFor(date, traffic, slo, budget, uses), reference: ops };
             fallback ??= daily;
             if (deployLevel(daily.def).stars <= 1) {

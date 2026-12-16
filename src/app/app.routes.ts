@@ -22,5 +22,9 @@ export const routes: Routes = [
         loadComponent: () =>
             import('./features/challenges/challenge-page.component').then((m) => m.ChallengePageComponent),
     },
+    {
+        path: 'editor',
+        loadComponent: () => import('./features/editor/editor-page.component').then((m) => m.EditorPageComponent),
+    },
     { path: '**', redirectTo: '' },
 ];

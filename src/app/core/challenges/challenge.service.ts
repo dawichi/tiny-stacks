@@ -22,6 +22,7 @@ import {
     scoreDeploy,
     topologyRequirements,
 } from './challenge-evaluation';
+import { CUSTOM_LEVEL_ID, type CustomLevel, customDefinition } from './custom-level';
 import { DAILY_HISTORY, DAILY_UNLOCK_LEVEL, dailyDateOf, generateDaily, isDailyId } from './daily';
 import { type FitProblem, fitBoardToLevel } from './shared-board';
 
@@ -42,6 +43,8 @@ export class ChallengeService {
     /** Timeline and per-service details of the last deploy, for the results report */
     readonly lastReport = signal<RunReport | null>(null);
     readonly progress = signal<ChallengeProgress>(this.loadProgress());
+    /** The custom level behind `/challenges/custom`, from its link. Custom levels keep no progress. */
+    readonly customLevel = signal<CustomLevel | null>(null);
 
     /** Live status of the level's board-shape requirements. Deploy checks them again with the metric ones. */
     readonly liveRequirements = computed<RequirementResult[]>(() => {
@@ -73,8 +76,12 @@ export class ChallengeService {
         return CHALLENGE_DEFINITIONS;
     }
 
-    /** A campaign level, or the daily deploy of a date that has come (`daily-YYYY-MM-DD`) */
+    /** A campaign level, the daily deploy of a date that has come (`daily-YYYY-MM-DD`), or the custom level */
     getDefinition(id: string): ChallengeDefinition | undefined {
+        if (id === CUSTOM_LEVEL_ID) {
+            const custom = this.customLevel();
+            return custom ? customDefinition(custom) : undefined;
+        }
         const date = dailyDateOf(id);
         if (date) return generateDaily(date);
         return CHALLENGE_DEFINITIONS.find((c) => c.id === id);
@@ -82,9 +89,10 @@ export class ChallengeService {
 
     /**
      * First level always unlocked, the rest need at least one star on the previous level.
-     * The daily deploy opens with a star on the last core level.
+     * The daily deploy opens with a star on the last core level. Custom levels are always open.
      */
     isUnlocked(id: string): boolean {
+        if (id === CUSTOM_LEVEL_ID) return true;
         if (isDailyId(id)) return (this.progress()[DAILY_UNLOCK_LEVEL]?.starsEarned ?? 0) >= 1;
         const index = CHALLENGE_DEFINITIONS.findIndex((c) => c.id === id);
         if (index <= 0) return true;
@@ -126,6 +134,7 @@ export class ChallengeService {
         this.lastResult.set(null);
         this.lastReport.set(null);
         this.outages = [];
+        this.customLevel.set(null);
         this.gameState.reset();
         this.gameState.autoscaleAvailable.set(false);
     }
@@ -192,7 +201,7 @@ export class ChallengeService {
         this.lastReport.set(run.report);
         this.phase.set('results');
         this.tickEngine.pause();
-        this.saveProgress(challenge.id, result, board);
+        if (challenge.id !== CUSTOM_LEVEL_ID) this.saveProgress(challenge.id, result, board);
     }
 
     /** Keep the best star count, and replace the personal best when this run beats it (see `isBetterRun`) */

@@ -60,6 +60,7 @@ The game runs entirely in your browser. It has no backend; boards and progress a
 | **Tutorial** | Recommended, optional walkthrough of the core mechanics. |
 | **Sandbox** | An editable example system, live metrics, adjustable Origin traffic, and no goals. |
 | **Challenges** | Thirteen levels in eight chapters. Earn a star when it works, two when it meets the latency SLO, three when it also stays within budget. Later levels unlock as you earn stars, and after Launch Day a new generated level waits every day, the same for everyone. |
+| **Level editor** | Draw a starting board, set its traffic and rules, then solve it yourself: your run sets the SLO and budget, and you get a link anyone can play. |
 
 ### Services
 

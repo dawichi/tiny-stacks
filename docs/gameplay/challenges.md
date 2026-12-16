@@ -95,6 +95,17 @@ After a star on Launch Day, the list offers one generated level per calendar dat
 
 Generation runs a few deploys, takes under 100 ms, and is cached per date. Only dates from 2026-12-01 up to today are playable; a future date redirects to the list. Progress keeps the 30 most recent dailies, and personal bests and share links work as on any level. `daily.spec.ts` checks determinism, date validation, and fairness on a range of dates.
 
+## Custom levels
+
+The level editor (`/editor`, linked from the list) lets a player make a level and share it as a link. `custom-level.ts` owns the format; the editor and the challenge page only use it.
+
+- **Starting board.** The Origin is fixed at the usual spot. The creator places, connects, and configures services; players get them locked in place, like any level's pre-placed services. The first three columns must stay clear for the level panels.
+- **Traffic and rules.** Traffic uses the same profile as the daily deploy (`traffic-profile.ts`): peak, read share, popular products, payments, scrapers, and an optional crash of one starting service during the peak. The creator picks up to six service types players can place (unlimited counts, so the palette never covers the Origin), and which rules apply: no lost writes, Gateway entry, and autoscaling.
+- **Test run.** **Test your level** opens the draft as `/challenges/custom?level=…`. A test run has no SLO or budget yet. When the creator's deploy has no failed requirement and fails under 1% of requests, its P95 and cost set the SLO and budget with the daily's rule (15% margin each), and the results offer **Copy level link**. The results warn when the starting board would already earn two stars.
+- **Playing a link.** A link carries the calibrated level, so everyone scores against the creator's run and sees the same briefing. Custom levels are not saved to progress and have no personal best; board share links still work on them.
+
+Level codes are untrusted input: `decodeLevel` caps the length, sanitizes the board and text, clamps every number to the editor's ranges, and rejects a level with problems (`levelProblems`). Only a code with a valid SLO and budget plays as a finished level; anything else opens as a test run. The editor keeps an unfinished draft in local storage. `custom-level.spec.ts` covers the format, the checks, and calibration; `e2e/editor.e2e.ts` covers the whole path from the editor to another player's three stars.
+
 ## Personal best and share links
 
 Each level keeps one personal-best run: the run with the most stars, then the lowest cost, then the lowest P95 (`isBetterRun`). Its P95, error rate, cost, and board are saved together, so they always describe the same run. The challenge header shows the best P95 and cost during the build phase, with **Load** (puts that board back, undoably) and **Share**.

@@ -1,4 +1,10 @@
 import { expect, test } from '@playwright/test';
+import {
+    defaultCustomLevel,
+    encodeLevel,
+    MAX_PALETTE_SIZE,
+    PLACEABLE_TYPES,
+} from '../src/app/core/challenges/custom-level';
 import { LEVEL_IDS, openLevel, servicesUnder, unlockAllLevels } from './helpers';
 
 /**
@@ -35,6 +41,19 @@ test.describe('fixed panels leave the board readable', () => {
         const link = await page.evaluate(() => navigator.clipboard.readText());
         await page.goto(link);
         await expect(page.getByRole('region', { name: 'Shared board' })).toBeVisible();
+        expect(await servicesUnder(page, ['aside', 'app-service-palette .palette'])).toEqual([]);
+    });
+
+    test('custom level at its tallest (full palette, both requirements): panels cover nothing', async ({ page }) => {
+        const level = {
+            ...defaultCustomLevel(),
+            palette: PLACEABLE_TYPES.slice(0, MAX_PALETTE_SIZE),
+            rules: { noLostWrites: true, gatewayEntry: true, autoscale: true },
+            calibration: { slo: 1000 as const, budget: 9995 },
+        };
+        await page.goto(`/challenges/custom?level=${encodeLevel(level)}`);
+        await page.getByRole('button', { name: 'Start building' }).click();
+        await expect(page.getByRole('complementary')).toBeVisible();
         expect(await servicesUnder(page, ['aside', 'app-service-palette .palette'])).toEqual([]);
     });
 

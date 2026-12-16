@@ -63,6 +63,8 @@ The challenge objectives panel and the palette both overlap the board's first co
 
 `e2e/layout.e2e.ts` enforces both on every level and in the Sandbox, so run `bun run e2e` after adding a requirement, a palette service, or a pre-placed service in columns 0 to 2.
 
+Custom levels keep the same rule: the editor requires the Origin at column 0, row 6, other starting services from column 3, and at most six placeable types (three palette rows). The editor itself offers all seven types, a fourth palette row that would cover the Origin, so the editor page shifts its board right of the palette (`pl-48`). The layout test checks the tallest custom level (six types and every rule).
+
 The tutorial step panel is wider (288px) and covers columns 0 to 3, so the tutorial board starts at column 4. `e2e/tutorial.e2e.ts` checks at every step that the panel clears the header, the palette, and every service. Step 6 (scoring) is the tallest; keep its copy short.
 
 ## z-index ladder

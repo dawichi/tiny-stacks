@@ -9,6 +9,7 @@ export enum StorageKeys {
     GAME_STATE = 'tiny-stacks-state',
     CHALLENGE_PROGRESS = 'tiny-stacks-challenge-progress',
     TUTORIAL_COMPLETE = 'tiny-stacks-tutorial-complete',
+    EDITOR_DRAFT = 'tiny-stacks-editor-draft',
 }
 
 /** Current version of the persisted sandbox board. Bump when the shape changes. */
@@ -39,6 +40,8 @@ type StorageSchema = {
     [StorageKeys.GAME_STATE]: SandboxState;
     [StorageKeys.CHALLENGE_PROGRESS]: StoredChallengeProgress;
     [StorageKeys.TUTORIAL_COMPLETE]: true;
+    /** The level editor's draft, packed with `encodeLevel` */
+    [StorageKeys.EDITOR_DRAFT]: string;
 };
 
 /**
