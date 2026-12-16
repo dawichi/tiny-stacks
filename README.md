@@ -41,7 +41,15 @@ The game runs entirely in your browser. It has no backend; boards and progress a
 </p>
 
 <p align="center">
-  <img src="public/screenshots/challenges.png" alt="Progressive architecture challenges with star ratings" width="720" />
+  <img src="public/screenshots/challenges.png" alt="Challenge list with today's daily deploy, the level editor, and chapters of levels with stars and personal bests" width="720" />
+</p>
+
+<p align="center">
+  <img src="public/screenshots/results.png" alt="Deploy results naming the Database as the bottleneck, with a timeline of answered and failed requests against the latency SLO" width="720" />
+</p>
+
+<p align="center">
+  <img src="public/screenshots/editor.png" alt="Level editor with a starting board of Origin, REST Service, and Database" width="720" />
 </p>
 
 ## How to play
